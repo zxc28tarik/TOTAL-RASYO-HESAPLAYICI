@@ -171,7 +171,10 @@ jobs:
         with:
           python-version: '3.14'
           cache: pip
-      - run: python -m pip install -r requirements.txt -r requirements-experimental.txt pytest
+      # pandas 3.1 changes the last bit of some float sums (RGYAS m3
+      # 0.4556812178864229 -> ...2296), which breaks the byte-identical W2
+      # Total replay. Hold the newest line that reproduces the sealed artifacts.
+      - run: python -m pip install -r requirements.txt -r requirements-experimental.txt 'pandas<3.1' pytest
       - name: Windows regression (database tests require the Linux service)
         run: python -X utf8 -m pytest -q --junitxml=parallel-windows.xml
       - uses: actions/upload-artifact@v4
