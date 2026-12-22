@@ -322,7 +322,27 @@ def fetch(tickers: list[str], *, period: str = "1y") -> tuple[pd.DataFrame, pd.D
     return prices.sort_index(), pd.DataFrame(actions, columns=["date", "ticker", "kind", "value"])
 
 
+SCORES = DIR / "scores"
+
+
+def refreshed_universe() -> pd.DataFrame | None:
+    """The newest refreshed score (scripts/refresh_al_scores.py), shaped like ``universe``."""
+    found = sorted(SCORES.glob("*/ranking.jsonl"))
+    if not found:
+        return None
+    ranking = pd.DataFrame([json.loads(l) for l in found[-1].read_text(encoding="utf-8").splitlines() if l.strip()])
+    usable = ranking.pb.gt(0) & ranking.pb_sector_median.gt(0)
+    ranking["pb_peer_mid"] = ranking.pb_sector_median.where(usable)
+    ranking["pb_implied_mid_price"] = (ranking.cutoff_close * ranking.pb_sector_median / ranking.pb).where(usable)
+    ranking["valuation_anchor"] = ranking.equity_period_end
+    ranking["m2_overlay"] = None
+    return ranking
+
+
 def universe() -> pd.DataFrame:
+    refreshed = refreshed_universe()
+    if refreshed is not None:
+        return refreshed
     ranking = pd.DataFrame([json.loads(l) for l in RANKING.read_text(encoding="utf-8").splitlines() if l.strip()])
     vals = {}
     for line in VALUATIONS.read_text(encoding="utf-8").splitlines():

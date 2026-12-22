@@ -147,3 +147,21 @@ def test_a_mark_values_both_books_on_the_same_close():
     row = mark(book, "2026-09-29", _row(AAA=20.0), {"AAA": 19.0})
     assert row["total"] == pytest.approx(300.0)
     assert row["xu100_book"] == pytest.approx(15_000.0)
+
+
+def test_a_refreshed_score_gives_the_sheet_its_own_pb_against_the_sector_median(tmp_path, monkeypatch):
+    import json
+    import scripts.paper_portfolio as pp
+    day = tmp_path / "2026-12-22"
+    day.mkdir()
+    rows = [{"ticker": "AAA", "decision": "AL", "total_rasyo_100": 99.0, "pb": 0.5, "pb_sector_median": 1.0,
+             "cutoff_close": 10.0, "equity_period_end": "2026-09-30"},
+            {"ticker": "BBB", "decision": "AL", "total_rasyo_100": 98.0, "pb": None, "pb_sector_median": 1.0,
+             "cutoff_close": 10.0, "equity_period_end": "2026-09-30"}]
+    (day / "ranking.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    monkeypatch.setattr(pp, "SCORES", tmp_path)
+    prices = pd.DataFrame({"AAA": [12.0], "BBB": [10.0]}, index=["2026-12-23"])
+    table = pp.sheet(prices, pp.universe(), {}).set_index("ticker")
+    assert table.loc["AAA", "pb"] == 0.6                       # 0.5 at 10, price now 12
+    assert table.loc["AAA", "pb_vs_sector"] == -0.4
+    assert pd.isna(table.loc["BBB", "pb"])
