@@ -39,3 +39,6 @@
 {"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 102.5999984741211, "qty": 1, "side": "BUY", "ticker": "ALARK", "tl": 102.81, "why": "IDLE_CASH"}
 {"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 18.010000228881836, "qty": 3, "side": "BUY", "ticker": "DOHOL", "tl": 54.14, "why": "IDLE_CASH"}
 {"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 151.8000030517578, "qty": 1, "side": "BUY", "ticker": "RGYAS", "tl": 152.1, "why": "IDLE_CASH"}
+{"event": "ORDER", "fraction": 1.0, "id": "O0008", "side": "SELL", "ticker": "AKSGY", "time": "2026-12-22T21:42:34+00:00", "why": "Q3 skorunda AL degil (IZLE 85,2): 12 olcutten yalniz 3 tutuyor, 3 aylik endekse gore -7%"}
+{"event": "ORDER", "id": "O0009", "side": "BUY", "ticker": "ENTRA", "time": "2026-12-22T21:42:34+00:00", "tl": 6300.0, "why": "AL 99,6; PD/DD 0,39 (sektor 0,70); 9 olcut, endekse gore guclu, dusuk oynaklik"}
+{"event": "ORDER", "id": "O0010", "side": "BUY", "ticker": "THYAO", "time": "2026-12-22T21:42:34+00:00", "tl": 6300.0, "why": "AL 97,7; PD/DD 0,41 (sektor 0,70); Q3 sonrasi guclu seyir"}
