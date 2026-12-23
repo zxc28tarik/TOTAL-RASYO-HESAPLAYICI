@@ -1,0 +1,48 @@
+{"event": "ORDER", "id": "O0001", "side": "BUY", "ticker": "DEVA", "time": "2026-09-25T18:57:53+00:00", "tl": 5000.0, "why": "AL skor 96.0; PD/DD 0.62, sektor medyani 1.00 (%38 iskonto); son 3 ayda +%39, zirvenin %7 altinda: ucuzluk ile ivme birlikte. Dusen bicak degil."}
+{"event": "ORDER", "id": "O0002", "side": "BUY", "ticker": "AYGAZ", "time": "2026-09-25T18:57:54+00:00", "tl": 5000.0, "why": "AL skor 98.8; PD/DD 0.78, sektor medyani 1.00 (%22 iskonto); son 3 ayda +%43, zirvenin %11 altinda. Yuksek skor + makul iskonto + trend yukari."}
+{"event": "ORDER", "id": "O0003", "side": "BUY", "ticker": "RGYAS", "time": "2026-09-25T18:57:54+00:00", "tl": 5000.0, "why": "AL skor 98.4; PD/DD 0.39, sektor medyani 1.05 (%63 iskonto) - listenin en derin iskontolarindan; fiyat 3 aydir yatay, zirvenin %10 altinda, cokus yok."}
+{"date": "2026-09-28", "event": "CONTRIBUTION", "tl": 15000.0, "xu100_close": 12592.759765625}
+{"date": "2026-09-28", "event": "FILL", "order": "O0001", "price": 93.25, "qty": 53, "side": "BUY", "ticker": "DEVA", "tl": 4952.13}
+{"date": "2026-09-28", "event": "FILL", "order": "O0002", "price": 291.25, "qty": 17, "side": "BUY", "ticker": "AYGAZ", "tl": 4961.15}
+{"date": "2026-09-28", "event": "FILL", "order": "O0003", "price": 193.8000030517578, "qty": 25, "side": "BUY", "ticker": "RGYAS", "tl": 4854.69}
+{"date": "2026-09-28", "event": "FILL", "order": "AUTO", "price": 93.25, "qty": 2, "side": "BUY", "ticker": "DEVA", "tl": 186.87, "why": "IDLE_CASH"}
+{"event": "ORDER", "id": "O0004", "side": "BUY", "ticker": "AKSGY", "time": "2026-09-30T16:19:44+00:00", "tl": 7500.0, "why": "Ekim odemesinin yarisi. AL skor 94.7; PD/DD 0.43, sektor medyani 0.63 (%31 iskonto). Piyasa 3 seansta %7 duserken 20 gunde yalniz -%4.5, 3 ayda -%1; zirvenin %8 altinda. Ucuzluk ile goreli guc bir arada. Ucten bese cikmak dagilimi da artiriyor."}
+{"event": "ORDER", "id": "O0005", "side": "BUY", "ticker": "ALARK", "time": "2026-09-30T16:19:45+00:00", "tl": 7500.0, "why": "Ekim odemesinin diger yarisi. AL skor 96.8; PD/DD 0.45, sektor medyani 0.63 (%29 iskonto). 20 gunde -%10.6 dusus piyasayla ayni olcude; cokus degil, piyasa geri cekilmesi. Enerji/insaat holdingi, eldeki ilac/LPG/GYO sepetinden farkli bir sektor."}
+{"date": "2026-10-01", "event": "CONTRIBUTION", "tl": 15000.0, "xu100_close": 12249.0400390625}
+{"date": "2026-10-01", "event": "FILL", "order": "O0004", "price": 9.369999885559082, "qty": 798, "side": "BUY", "ticker": "AKSGY", "tl": 7492.21}
+{"date": "2026-10-01", "event": "FILL", "order": "O0005", "price": 101.9000015258789, "qty": 73, "side": "BUY", "ticker": "ALARK", "tl": 7453.58}
+{"date": "2026-10-01", "event": "FILL", "order": "AUTO", "price": 9.369999885559082, "qty": 10, "side": "BUY", "ticker": "AKSGY", "tl": 93.89, "why": "IDLE_CASH"}
+{"date": "2026-10-07", "event": "DIVIDEND", "per_share": 7.820111, "shares": 25, "ticker": "RGYAS", "tl": 195.5}
+{"date": "2026-10-07", "event": "FILL", "order": "AUTO", "price": 9.329999923706055, "qty": 10, "side": "BUY", "ticker": "AKSGY", "tl": 93.49, "why": "IDLE_CASH"}
+{"date": "2026-10-07", "event": "FILL", "order": "AUTO", "price": 104.0, "qty": 1, "side": "BUY", "ticker": "ALARK", "tl": 104.21, "why": "IDLE_CASH"}
+{"date": "2026-11-02", "event": "CONTRIBUTION", "tl": 15000.0, "xu100_close": 10961.7001953125}
+{"date": "2026-11-02", "event": "FILL", "order": "AUTO", "price": 8.800000190734863, "qty": 468, "side": "BUY", "ticker": "AKSGY", "tl": 4126.64, "why": "IDLE_CASH"}
+{"date": "2026-11-02", "event": "FILL", "order": "AUTO", "price": 94.75, "qty": 42, "side": "BUY", "ticker": "ALARK", "tl": 3987.46, "why": "IDLE_CASH"}
+{"date": "2026-11-02", "event": "FILL", "order": "AUTO", "price": 259.0, "qty": 9, "side": "BUY", "ticker": "AYGAZ", "tl": 2335.66, "why": "IDLE_CASH"}
+{"date": "2026-11-02", "event": "FILL", "order": "AUTO", "price": 70.69999694824219, "qty": 31, "side": "BUY", "ticker": "DEVA", "tl": 2196.08, "why": "IDLE_CASH"}
+{"date": "2026-11-02", "event": "FILL", "order": "AUTO", "price": 167.6999969482422, "qty": 14, "side": "BUY", "ticker": "RGYAS", "tl": 2352.5, "why": "IDLE_CASH"}
+{"date": "2026-12-01", "event": "CONTRIBUTION", "tl": 15000.0, "xu100_close": 11140.599609375}
+{"date": "2026-12-01", "event": "FILL", "order": "AUTO", "price": 8.380000114440918, "qty": 463, "side": "BUY", "ticker": "AKSGY", "tl": 3887.7, "why": "IDLE_CASH"}
+{"date": "2026-12-01", "event": "FILL", "order": "AUTO", "price": 109.0, "qty": 41, "side": "BUY", "ticker": "ALARK", "tl": 4477.94, "why": "IDLE_CASH"}
+{"date": "2026-12-01", "event": "FILL", "order": "AUTO", "price": 257.5, "qty": 9, "side": "BUY", "ticker": "AYGAZ", "tl": 2322.14, "why": "IDLE_CASH"}
+{"date": "2026-12-01", "event": "FILL", "order": "AUTO", "price": 68.4000015258789, "qty": 31, "side": "BUY", "ticker": "DEVA", "tl": 2124.64, "why": "IDLE_CASH"}
+{"date": "2026-12-01", "event": "FILL", "order": "AUTO", "price": 156.0, "qty": 14, "side": "BUY", "ticker": "RGYAS", "tl": 2188.37, "why": "IDLE_CASH"}
+{"event": "ORDER", "fraction": 1.0, "id": "O0006", "side": "SELL", "ticker": "DEVA", "time": "2026-12-15T16:19:30+00:00", "why": "13 Ekim'de koydugum cizgi: 79 TL'nin belirgin altina inip toparlanmazsa cik. Ekimde 69'a indi, Kasimda 77'ye toparlanip yeniden 66'ya dustu; maliyetin %29 altinda, XU100'den (%-11) cok daha kotu (%-18, 13 Ekim'den beri). Rutin 14 Ekim-14 Aralik arasi calismadigi icin karar gecikti; simdi uyguluyorum. Para ayni kapanista DOHOL'a gecis."}
+{"event": "ORDER", "id": "O0007", "side": "BUY", "ticker": "DOHOL", "time": "2026-12-15T16:19:31+00:00", "tl": 7700.0, "why": "DEVA'dan gecis. AL 92.5; PD/DD 0.46, holding sektor medyani 0.63 (%28 iskonto). Piyasa 2 ayda %11 duserken 20 gunde +%0.7: goreli guc. Not: AL listesi 2026-09-23 tarihli, uc ay eski; karar bu eski skora dayaniyor."}
+{"date": "2026-12-16", "event": "FILL", "order": "O0006", "price": 65.1500015258789, "qty": 117, "realised_tl": -1852.43, "side": "SELL", "ticker": "DEVA", "tl": 7607.31}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 7.46999979019165, "qty": 3, "realised_tl": -4.55, "side": "SELL", "ticker": "AKSGY", "tl": 22.37, "why": "FUND O0007"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 102.5999984741211, "qty": 1, "realised_tl": 0.34, "side": "SELL", "ticker": "ALARK", "tl": 102.39, "why": "FUND O0007"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 231.8000030517578, "qty": 1, "realised_tl": -43.49, "side": "SELL", "ticker": "AYGAZ", "tl": 231.34, "why": "FUND O0007"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 151.8000030517578, "qty": 1, "realised_tl": -25.78, "side": "SELL", "ticker": "RGYAS", "tl": 151.5, "why": "FUND O0007"}
+{"date": "2026-12-16", "event": "FILL", "order": "O0007", "price": 18.010000228881836, "qty": 426, "side": "BUY", "ticker": "DOHOL", "tl": 7687.6}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 7.46999979019165, "qty": 16, "side": "BUY", "ticker": "AKSGY", "tl": 119.76, "why": "IDLE_CASH"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 102.5999984741211, "qty": 1, "side": "BUY", "ticker": "ALARK", "tl": 102.81, "why": "IDLE_CASH"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 18.010000228881836, "qty": 3, "side": "BUY", "ticker": "DOHOL", "tl": 54.14, "why": "IDLE_CASH"}
+{"date": "2026-12-16", "event": "FILL", "order": "AUTO", "price": 151.8000030517578, "qty": 1, "side": "BUY", "ticker": "RGYAS", "tl": 152.1, "why": "IDLE_CASH"}
+{"event": "ORDER", "fraction": 1.0, "id": "O0008", "side": "SELL", "ticker": "AKSGY", "time": "2026-12-22T21:42:34+00:00", "why": "Q3 skorunda AL degil (IZLE 85,2): 12 olcutten yalniz 3 tutuyor, 3 aylik endekse gore -7%"}
+{"event": "ORDER", "id": "O0009", "side": "BUY", "ticker": "ENTRA", "time": "2026-12-22T21:42:34+00:00", "tl": 6300.0, "why": "AL 99,6; PD/DD 0,39 (sektor 0,70); 9 olcut, endekse gore guclu, dusuk oynaklik"}
+{"event": "ORDER", "id": "O0010", "side": "BUY", "ticker": "THYAO", "time": "2026-12-22T21:42:34+00:00", "tl": 6300.0, "why": "AL 97,7; PD/DD 0,41 (sektor 0,70); Q3 sonrasi guclu seyir"}
+{"date": "2026-12-23", "event": "DIVIDEND", "per_share": 4.65, "shares": 34, "ticker": "AYGAZ", "tl": 158.1}
+{"date": "2026-12-23", "event": "FILL", "order": "AUTO", "price": 7.510000228881836, "qty": 5, "side": "BUY", "ticker": "AKSGY", "tl": 37.63, "why": "IDLE_CASH"}
+{"date": "2026-12-23", "event": "FILL", "order": "AUTO", "price": 104.9000015258789, "qty": 1, "side": "BUY", "ticker": "ALARK", "tl": 105.11, "why": "IDLE_CASH"}
+{"date": "2026-12-23", "event": "FILL", "order": "AUTO", "price": 17.959999084472656, "qty": 1, "side": "BUY", "ticker": "DOHOL", "tl": 18.0, "why": "IDLE_CASH"}

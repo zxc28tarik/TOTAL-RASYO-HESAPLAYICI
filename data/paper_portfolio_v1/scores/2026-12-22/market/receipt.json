@@ -1,0 +1,70 @@
+{
+  "captured_at": "2026-12-22T21:22:04.797411+00:00",
+  "contract": "CURRENT_MARKET_M3_EK4_EK9_V1",
+  "cutoff_date": "2026-12-22",
+  "ek4_valid_count": 567,
+  "ek9_valid_count": 567,
+  "index_feed_latest_dates": {
+    "XU100": "2026-12-22",
+    "XUHIZ": "2026-12-22",
+    "XUMAL": "2026-12-22",
+    "XUSIN": "2026-12-22",
+    "XUTEK": "2026-12-22"
+  },
+  "index_price_row_count": 41883,
+  "index_source": "OFFICIAL_BORSA_GRAPHIC_CURRENT_V1",
+  "index_source_hashes": {
+    "XU100": {
+      "gzip_sha256": "e6ab12640fa4ecb20e7214a6c6c26cf5e4be724a665884b4a011c25839bfeab0",
+      "http_date": "Tue, 22 Dec 2026 21:21:57 GMT",
+      "raw_sha256": "23b6383b52478304c7c743d8c759821032b496ea173a59cca53532bdc39fd1c5",
+      "url": "https://www.borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode=XU100"
+    },
+    "XUHIZ": {
+      "gzip_sha256": "b024361a59be2593e4b5ecc7f01175ec6d1b01131981ac04c43c1120a9ca1f8a",
+      "http_date": "Tue, 22 Dec 2026 21:22:00 GMT",
+      "raw_sha256": "1790f12be626c02e54999c599623464eb78635e7e40e02379128b88d566495cf",
+      "url": "https://www.borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode=XUHIZ"
+    },
+    "XUMAL": {
+      "gzip_sha256": "00ac6e63f5fb45cf7237892fe22baf05e128b139a5f1bc0e1bf23b1f0c7958ee",
+      "http_date": "Tue, 22 Dec 2026 21:22:04 GMT",
+      "raw_sha256": "0d8ac1ce7226d8ae042cfd7aeae74f3eb596a1637360d575c850d4eea8697441",
+      "url": "https://www.borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode=XUMAL"
+    },
+    "XUSIN": {
+      "gzip_sha256": "34bf322139ad8c0033eb07df7272e55e0c6133dd322a1bc23cec096cac542cdb",
+      "http_date": "Tue, 22 Dec 2026 21:21:58 GMT",
+      "raw_sha256": "901ae36bdd128bfafdf6bb750a382febed256b0019710bc608e38dc5e5998875",
+      "url": "https://www.borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode=XUSIN"
+    },
+    "XUTEK": {
+      "gzip_sha256": "4fbfcab52b0c210ceb81f25f9fa28f5666c9dfd09d0ff41bd6504d8775c04929",
+      "http_date": "Tue, 22 Dec 2026 21:22:02 GMT",
+      "raw_sha256": "c61f27d7ddc05a44ba3937339ebbfbaa91f040d7a1cf4dff621b6b35888e0f76",
+      "url": "https://www.borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode=XUTEK"
+    }
+  },
+  "m3_valid_count": 567,
+  "market_asof_date": "2026-12-21",
+  "outputs": {
+    "index_prices.csv.gz": "be4e4e3552c4b38c54a39c75cce7dab6ca8ca4707924815c405e054896190644",
+    "modules.csv": "78c8cca5a230c2f4fdd79cb248e82595a38c7e56bc680220881220f2f856efee",
+    "rejections.jsonl": "3659d88607b9d6f19f340794852b581f72e5dd0484af84762124f90d50d21626",
+    "stock_prices.csv.gz": "a040ecbb8137f96d4ad2605ab5090353a7e64c604b7666e0ca3005ba7436d74c"
+  },
+  "production_engines": [
+    "run_historical_pit_m3_replay",
+    "run_historical_pit_ek4_replay",
+    "run_historical_pit_ek9_replay"
+  ],
+  "rejection_counts": {
+    "Ek4:STOCK_WINDOW_PRICE_MISSING": 5,
+    "Ek9:STOCK_WINDOW_PRICE_MISSING": 5,
+    "M3:STOCK_WINDOW_PRICE_MISSING": 5
+  },
+  "stock_bulk_frontier_date": "2026-12-21",
+  "stock_price_row_count": 270376,
+  "stock_source": "YAHOO_UNADJUSTED_AND_ADJUSTED_DAILY_CAPTURE_CURRENT_V1",
+  "universe_count": 572
+}

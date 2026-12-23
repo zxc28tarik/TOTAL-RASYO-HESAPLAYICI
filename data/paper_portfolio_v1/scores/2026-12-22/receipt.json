@@ -1,0 +1,40 @@
+{
+  "al": 52,
+  "archives": {
+    "KAP_2025_6A.zip": "6016d431bdd550ce083e9d40e5e60baa0c1c74fb1e670fa6789d3957a7df35c1",
+    "KAP_2025_9A.zip": "421317ffb4edb55e1656773a5e6c8d4d9e2e79225888e2ff71556490dc817163",
+    "KAP_2025_Y.zip": "b16a8958c50b6ff1fb021b36f7f9f1d652aabd43bf1237d85c48e7d5661638ba",
+    "KAP_2026_3A.zip": "04a882675a5eebe7bf9bd208ec2005ad6eb0b5f02a727261d27a2c525cf40dea",
+    "KAP_2026_6A.zip": "f0b063678e38fd2260fbf7086033c7437c6503ea854c029edc996bc1abb96127",
+    "KAP_2026_9A.zip": "f94561b8ffa0d5ec2cb6fb5ea762b77ed68524c44c4350adacaf9b9b06330026"
+  },
+  "cutoff_date": "2026-12-21",
+  "latest_equity_period_counts": {
+    "2025-06-30": 2,
+    "2026-03-31": 5,
+    "2026-06-30": 16,
+    "2026-09-30": 490
+  },
+  "market_receipt_sha256": "393b24efc7d0b03c2213a67263d28fd87191b73b4ca42f30608e38cc90d26871",
+  "ranking_sha256": "0b636380e5edb262a586236fba9dffd3dfd18a261f3a872d02a29c39041d4975",
+  "scored": 513,
+  "splits_applied": {
+    "AKFYE": 6.0,
+    "AYES": 3.333333,
+    "BLCYT": 10.0,
+    "BUCIM": 2.0,
+    "FLAP": 4.2666666,
+    "HLGYO": 1.5625,
+    "HRKET": 14.0,
+    "KLRHO": 1.8,
+    "KORDS": 18.999012,
+    "MEGMT": 9.6,
+    "MERCN": 3.0,
+    "MHRGY": 1.5,
+    "ONCSM": 13.0,
+    "ONRYT": 4.0,
+    "PSDTC": 2.0
+  },
+  "universe": 567,
+  "with_pb": 421
+}
