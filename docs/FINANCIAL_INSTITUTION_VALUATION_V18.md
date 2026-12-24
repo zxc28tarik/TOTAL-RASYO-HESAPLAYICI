@@ -128,7 +128,7 @@ make self-audit-fi-valuation    # 15.000 senaryo
 
 python -m src.app.cli ingest-fi-metrics --file <jsonl>
 python -m src.app.cli run-fi-batch --analysis-at <ts> \
-    --valuation-config config/financial_institution_valuation.pb_pe_v1.json \
+    --valuation-config config/financial_institution_valuation.pb_pe_v2.json \
     --routing-config config/sector_routing.v1.json
 ```
 

@@ -103,7 +103,9 @@ def temizle(conn):
                         " analytics.total_rasyo_module_input,"
                         " analytics.company_total_rasyo_result,"
                         " analytics.daily_engine_run, analytics.total_rasyo_run")
-            cur.execute("TRUNCATE analytics.total_rasyo_restate_module_input,"
+            cur.execute("TRUNCATE analytics.reconciliation_restate_finding,"
+                        " analytics.reconciliation_restate_run,"
+                        " analytics.total_rasyo_restate_module_input,"
                         " analytics.company_total_rasyo_restate_result,"
                         " analytics.total_rasyo_restate_runs")
             cur.execute("DELETE FROM analytics.module_scores")
@@ -352,7 +354,7 @@ def sc_atomik_grup_veto(conn):
     kos_orkestrator(conn, routing, {"GARFA": 0.90}, [], "E2E-7-veto-yok")
     vetosuz = db_sonuc(conn, "GARFA")
     temizle(conn)
-    modul_satiri(conn, "GARFA", good=2)
+    modul_satiri(conn, "GARFA", M1=0.10)
     kos_orkestrator(conn, routing, {"GARFA": 0.90}, [], "E2E-7-veto-var")
     vetolu = db_sonuc(conn, "GARFA")
     if vetolu[1] >= vetosuz[1]:

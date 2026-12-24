@@ -19,6 +19,7 @@ from src.analytics.nonfin_valuation import (
     build_nonfin_snapshot,
     evaluate_nonfin_batch,
 )
+from src.ingest.cpi import load_cpi_index
 from src.ingest.sector_routing import SectorRoutingConfig
 
 
@@ -177,6 +178,20 @@ def resolve_nonfin_anchor_period_end(
     return max(periods) if not periods.empty else None
 
 
+def _restate_flows(group: pd.DataFrame, anchor: date, cpi: Mapping[date, float] | None) -> pd.DataFrame:
+    """Dort ceyregin akislarini son ceyregin satin alma gucune tasir."""
+    if not cpi:
+        return group
+    missing = [pe for pe in (*group["period_end"], anchor) if pe not in cpi]
+    if missing:
+        raise NonfinValuationError(f"TUFE_EKSIK: {min(missing)}")
+    group = group.copy()
+    factor = group["period_end"].map(lambda pe: cpi[anchor] / cpi[pe])
+    for column in ("revenue", "ebit", "net_income"):
+        group[column] = pd.to_numeric(group[column], errors="coerce") * factor
+    return group
+
+
 def build_nonfin_snapshots_from_frames(
     *,
     universe: pd.DataFrame,
@@ -184,6 +199,7 @@ def build_nonfin_snapshots_from_frames(
     prices: pd.DataFrame,
     analysis_at: datetime,
     anchor_period_end: date | None,
+    cpi: Mapping[date, float] | None = None,
 ) -> tuple[list[NonfinSnapshot], list[dict[str, str]]]:
     analysis = _aware_datetime("analysis_at", analysis_at)
     requested_anchor = None if anchor_period_end is None else _strict_date("anchor_period_end", anchor_period_end)
@@ -238,6 +254,7 @@ def build_nonfin_snapshots_from_frames(
         group = ticker_rows[ticker_rows["period_end"] <= ticker_anchor]
         group = group.sort_values("period_end").tail(4)
         try:
+            group = _restate_flows(group, ticker_anchor, cpi)
             snapshot = build_nonfin_snapshot(
                 ticker=ticker,
                 analysis_at=analysis,
@@ -411,6 +428,7 @@ def run_nonfin_batch(
         prices=prices,
         analysis_at=analysis,
         anchor_period_end=requested_anchor,
+        cpi=load_cpi_index(conn),
     )
     report = evaluate_nonfin_batch(
         snapshots,

@@ -1,5 +1,7 @@
 # Üretim Entegrasyonu — Kabul Ölçütleri
 
+> **V2 notu:** Ağırlık, eşik, veto ve M2 bileşimi değişti; geçerli tanım [MODEL_V2.md](MODEL_V2.md).
+
 Saf fonksiyon fazı kapandı (277 passed, 1 xfailed). Bu belge entegrasyon paketi geldiğinde canlı PostgreSQL 16'da koşturacağım doğrulamaları önceden tanımlar.
 
 **Neden önceden:** Bundan sonraki hata sınıfı motorun göremeyeceği türden — yanlış rapor sürümü, yanlış dönem sırası, geçmiş değerlemeye sızan gelecek verisi. Bunların hepsi **tip olarak kusursuz** girdi üretir; hiçbir giriş kapısı yakalayamaz ve sonuç tamamen makul görünür. Bu yüzden testler motor tarafında değil, sorgu tarafında olmak zorunda.

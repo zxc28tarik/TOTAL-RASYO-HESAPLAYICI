@@ -27,6 +27,7 @@ def _sql_value(x):
 def _records_for_sql(df: pd.DataFrame):
     return [tuple(_sql_value(v) for v in row) for row in df.itertuples(index=False, name=None)]
 
+from src.analytics.cross_section import cross_sectional_score
 from src.utils.calendar import get_trading_days
 
 
@@ -197,10 +198,14 @@ def compute_trailing_alpha(
             float(beta_mkt), float(beta_sec), float(alpha), float(alpha_score), alpha_label,
         ))
 
-    return pd.DataFrame(rows, columns=[
+    out = pd.DataFrame(rows, columns=[
         "ticker", "asof_date", "window_days", "start_date", "end_date", "stock_ret", "mkt_ret",
         "sec_ret", "beta_mkt", "beta_sec", "alpha_trailing", "alpha_score", "alpha_label"
     ])
+    if not out.empty:
+        out["alpha_score"] = cross_sectional_score(
+            out["alpha_trailing"], fallback=lambda a: a.map(_score_alpha))
+    return out
 
 
 def upsert_trailing_alpha(conn, df: pd.DataFrame) -> None:

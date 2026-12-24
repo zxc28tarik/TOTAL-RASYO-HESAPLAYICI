@@ -5,14 +5,23 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 MODULE_KEYS = ("M2", "M1", "M3", "Ek4", "Ek1", "Ek9")
+# V2. Ucuzluk .35 | kalite .30 | momentum .25 (M3 + Ek4) | dusuk risk .10.
+# Ek1 (iyi oran genisligi) M1 ile ayni bilgidir; raporlanir, skora girmez.
+# Agirliklar onseldir; gercek veriyle dogrulanmadi (bkz. optimize-weights --holdout).
 DEFAULT_WEIGHTS = {
-    "M2": 0.40,
-    "M1": 0.18,
-    "M3": 0.12,
-    "Ek4": 0.16,
-    "Ek1": 0.08,
-    "Ek9": 0.06,
+    "M2": 0.35,
+    "M1": 0.30,
+    "M3": 0.10,
+    "Ek4": 0.15,
+    "Ek1": 0.0,
+    "Ek9": 0.10,
 }
+AL_THRESHOLD = 0.62
+IZLE_THRESHOLD = 0.52
+# Veto dogrudan kaliteye bakar: M1 sektor ici yuzdelik oldugu icin her sektorde
+# ayni oranda (en zayif ~%10-15) calisir. Iyi oran SAYISINA bakan eski kural,
+# oranlar birlikte hareket ettigi icin sirketlerin yarisini vetoluyordu.
+QUALITY_FLOOR = 0.25
 
 
 class TotalRasyoScoreError(ValueError):
@@ -70,9 +79,9 @@ def normalize_weights(weights: Mapping[str, Any] | None = None) -> dict[str, flo
 
 def total_rasyo_decision(final_score: Any) -> str:
     score = _finite_number("final_score", final_score, minimum=0.0, maximum=1.0)
-    if score >= 0.70:
+    if score >= AL_THRESHOLD:
         return "AL"
-    if score >= 0.55:
+    if score >= IZLE_THRESHOLD:
         return "IZLE"
     return "UZAK"
 
@@ -82,7 +91,7 @@ def compute_total_rasyo(
     *,
     good_count_ge8: Any,
     weights: Mapping[str, Any] | None = None,
-    veto_threshold: int = 5,
+    quality_floor: Any = QUALITY_FLOOR,
     veto_factor: Any = 0.60,
 ) -> dict[str, Any]:
     if not isinstance(module_scores, Mapping):
@@ -111,8 +120,7 @@ def compute_total_rasyo(
         raise TotalRasyoScoreError("good_count_ge8 tam sayi olmali") from exc
     if good_count < 0:
         raise TotalRasyoScoreError("good_count_ge8 negatif olamaz")
-    if isinstance(veto_threshold, bool) or not isinstance(veto_threshold, int) or veto_threshold < 0:
-        raise TotalRasyoScoreError("veto_threshold negatif olmayan Python int olmali")
+    floor = _finite_number("quality_floor", quality_floor, minimum=0.0, maximum=1.0)
     factor = _finite_number("veto_factor", veto_factor, minimum=0.0, maximum=1.0)
 
     contributions = {
@@ -121,7 +129,7 @@ def compute_total_rasyo(
     }
     base_score = math.fsum(contributions.values())
     base_score = min(max(base_score, 0.0), 1.0)
-    veto_flag = good_count < veto_threshold
+    veto_flag = parsed_scores["M1"] < floor
     final_score = base_score * factor if veto_flag else base_score
     final_score = min(max(final_score, 0.0), 1.0)
     return {
@@ -130,7 +138,7 @@ def compute_total_rasyo(
         "contributions": contributions,
         "base_score": float(base_score),
         "good_count_ge8": good_count,
-        "veto_threshold": veto_threshold,
+        "quality_floor": floor,
         "veto_factor": factor,
         "veto_flag": veto_flag,
         "final_score": float(final_score),

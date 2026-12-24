@@ -54,7 +54,7 @@ def main():
         "check-mkk-suite-readiness", "sync-mkk-suite",
         "extract-kap-facts", "map-kap-semantic-facts", "materialize-bank-facts", "materialize-company-facts",
         "ingest-universe", "ingest-prices", "ingest-index", "ingest-fin",
-        "ingest-bank-metrics", "ingest-bank-assumptions", "ingest-holding-nav", "ingest-gyo-nav", "ingest-insurance-metrics", "ingest-fi-metrics", "validate-core",
+        "ingest-bank-metrics", "ingest-bank-assumptions", "ingest-holding-nav", "ingest-gyo-nav", "ingest-insurance-metrics", "ingest-fi-metrics", "validate-core", "ingest-cpi",
         "fetch-yf-prices", "fetch-yf-index",
         "calc-ratios", "calc-company-ratios", "run-daily", "run-bank-batch", "run-nonfin-batch", "run-holding-batch", "run-gyo-batch", "run-insurance-batch", "run-fi-batch", "bank-shadow-report",
         "preview-kap-bank-batch", "run-kap-bank-batch", "run-kap-bank-db",
@@ -89,6 +89,14 @@ def main():
     ap.add_argument("--step", type=float, default=0.10)
     ap.add_argument("--objective", default="ic", choices=["ic", "topq"])
     ap.add_argument("--min-m2", type=float, default=0.15)
+    ap.add_argument("--holdout", type=float, default=0.30,
+                    help="optimize-weights: sinamaya ayrilan son donem payi")
+    ap.add_argument("--cost-bps", type=float, default=0.0,
+                    help="backtest: tek yon islem maliyeti (baz puan)")
+    ap.add_argument("--risk-free", type=float, default=0.0,
+                    help="backtest: yillik risksiz faiz, 0.40 = %%40")
+    ap.add_argument("--with-val", action="store_true",
+                    help="calc-company-ratios: fiyatli carpanlari da yaz (--derivation-config gerekir)")
     ap.add_argument("--api-config", default=None)
     ap.add_argument("--api-key-env", default="MKK_API_KEY")
     ap.add_argument("--stream-name", default="disclosures")
@@ -618,6 +626,8 @@ def main():
             except ValueError as exc:
                 raise SystemExit("--since-period-end must be an ISO date") from exc
         company_ratio_request = (analysis_at, tickers, since_period_end)
+        if args.with_val and not args.derivation_config:
+            raise SystemExit("--with-val icin --derivation-config gerekli")
 
     company_material_request = None
     if args.cmd == "materialize-company-facts":
@@ -894,6 +904,11 @@ def main():
                 raise SystemExit("--file is required")
             n = ingest_csv(conn, args.file, FIN_SPEC, col_map=col_map, upsert=True, key_cols=["ticker", "period_end", "version_tag"], chunksize=args.chunksize)
             print(f"Loaded {n} financial rows.")
+        elif args.cmd == "ingest-cpi":
+            from src.ingest.cpi import ingest_cpi_csv
+            if not args.file:
+                raise SystemExit("--file is required")
+            print(f"Loaded {ingest_cpi_csv(conn, args.file)} CPI rows. Oranlari yeniden hesaplayin.")
         elif args.cmd == "ingest-bank-metrics":
             from src.ingest.csv_to_core import ingest_csv, BANK_METRICS_SPEC
             if not args.file:
@@ -1272,13 +1287,23 @@ def main():
                 tickers=tickers, since_period_end=since_period_end,
                 persist=not args.no_persist,
             )
+            if args.with_val and not result.empty:
+                from src.analytics.val_ratios_pit import run_val_ratios_asof
+                from src.ingest.company_fact_materializer import CompanyDerivationConfig
+                derivation = CompanyDerivationConfig.from_json_file(args.derivation_config)
+                run_val_ratios_asof(
+                    conn, analysis_at=analysis_at, tickers=sorted(result["ticker"].unique()),
+                    derivation_profile=derivation.derivation_profile,
+                    derivation_version=derivation.derivation_version,
+                    persist=not args.no_persist,
+                )
             payload = {
                 "status": "OK",
                 "analysis_at": analysis_at.isoformat(),
                 "ticker_count": int(result["ticker"].nunique()) if not result.empty else 0,
                 "ratio_row_count": int(len(result)),
                 "persisted": not args.no_persist,
-                "core_only": True,
+                "core_only": not args.with_val,
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         elif args.cmd == "run-daily":
@@ -1467,7 +1492,8 @@ def main():
             from src.analytics.backtest_runner import run_backtest
             if not args.start or not args.end:
                 raise SystemExit("--start and --end are required for backtest")
-            run_id = run_backtest(conn, args.start, args.end, args.rebalance, args.hold, args.ensure_scores, args.ratios, args.sectors, args.weights)
+            run_id = run_backtest(conn, args.start, args.end, args.rebalance, args.hold, args.ensure_scores, args.ratios, args.sectors, args.weights,
+                                  cost_bps=args.cost_bps, risk_free_annual=args.risk_free)
             print(f"Backtest run_id={run_id} (CSV: outputs/backtest_{run_id}.csv)")
         elif args.cmd == "optimize-weights":
             from src.analytics.weight_optimizer import optimize_weights
@@ -1476,7 +1502,7 @@ def main():
             result = optimize_weights(
                 conn, args.start, args.end,
                 hold_days=args.hold, step=args.step,
-                objective=args.objective, min_m2=args.min_m2,
+                objective=args.objective, min_m2=args.min_m2, holdout=args.holdout,
             )
             print(json.dumps(result, indent=2, ensure_ascii=False))
     finally:

@@ -1,5 +1,7 @@
 # Total Rasyo Ana Orkestratörü — V19
 
+> **V2 notu:** Ağırlık, eşik, veto ve M2 bileşimi değişti; geçerli tanım [MODEL_V2.md](MODEL_V2.md).
+
 Altı sektör motorunu yalıtılmış çalıştıran, altı modüllü Total Rasyo skorunu
 birleştiren ve sonucu atomik/otoritatif olarak kalıcılaştıran orkestrasyon
 katmanı.

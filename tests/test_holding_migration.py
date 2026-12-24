@@ -37,5 +37,5 @@ def test_make_has_holding_targets():
 def test_holding_migration_persists_share_basis_contract():
     sql = Path("sql/023_holding_nav_valuation.sql").read_text(encoding="utf-8")
     assert sql.count("share_basis TEXT NOT NULL") >= 2
-    config = Path("config/holding_valuation.nav_discount_v1.json").read_text(encoding="utf-8")
+    config = Path("config/holding_valuation.nav_discount_v2.json").read_text(encoding="utf-8")
     assert '"share_basis": "ADJUSTED_PRICE_SERIES_V1"' in config

@@ -5,14 +5,19 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 import pandas as pd
 from src.db.bulk_upsert_ratios import upsert_ratios_copy
+from src.ingest.cpi import load_cpi_index
 from src.utils.calendar import get_trading_days, next_trading_day
 
 OPS = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b, ast.Div: lambda a, b: a / b, ast.USub: lambda a: -a}
 CMP = {ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b, ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.Is: lambda a, b: a is b, ast.IsNot: lambda a, b: a is not b}
 ALLOWED_FUNCS = {"avg", "lag", "lag4q", "sum4q", "ttm", "abs", "coalesce", "nz", "days_in_period", "log", "log1p", "max", "min"}
+
+
+FIN_NUM_FIELDS = ["revenue", "cogs", "gross_profit", "ebit", "net_income", "interest_exp", "total_assets", "total_equity", "current_assets", "current_liabilities", "cash_and_eq", "st_investments", "receivables", "inventory", "debt_st", "debt_lt", "cfo", "capex", "shares_out", "shares_diluted"]
+MONETARY_FIELDS = frozenset(FIN_NUM_FIELDS) - {"shares_out", "shares_diluted"}
 
 
 def coalesce(*args):
@@ -65,7 +70,15 @@ def _row_version_key(row: dict) -> tuple:
 
 
 class QuarterSeries:
-    def __init__(self, rows: List[dict]):
+    """Bir sirketin takvim ceyrekleri.
+
+    `cpi` (ceyrek sonu -> endeks) verilirse baska donemden gelen TL tutarlar
+    hedef donemin satin alma gucune tasinir. TUFE yuklu ama gereken ceyrek
+    eksikse deger None olur; nominal ile reel sessizce karistirilmaz.
+    """
+
+    def __init__(self, rows: List[dict], cpi: Optional[Mapping[date, float]] = None):
+        self.cpi = dict(cpi or {})
         selected: dict[date, dict] = {}
         for row in rows:
             pe = row.get("period_end")
@@ -82,10 +95,18 @@ class QuarterSeries:
         row = self.by_period.get(_quarter_end(pe))
         return None if row is None else row.get(field)
 
+    def _restated(self, source: date, target: date, field: str):
+        value = self.get(source, field)
+        if value is None or not self.cpi or field not in MONETARY_FIELDS or source == target:
+            return value
+        base, now = self.cpi.get(source), self.cpi.get(target)
+        return None if base is None or now is None else float(value) * now / base
+
     def lag(self, pe: date, field: str, n: int):
         if isinstance(n, bool) or not isinstance(n, int) or n < 0:
             return None
-        return self.get(_shift_quarter_end(pe, -n), field)
+        anchor = _quarter_end(pe)
+        return self._restated(_shift_quarter_end(anchor, -n), anchor, field)
 
     def avg(self, pe: date, field: str):
         x0 = self.get(pe, field)
@@ -99,13 +120,8 @@ class QuarterSeries:
         return (x0 + x1) / 2.0
 
     def sum4q(self, pe: date, field: str):
-        vals = []
-        for offset in (-3, -2, -1, 0):
-            v = self.get(_shift_quarter_end(pe, offset), field)
-            if v is None:
-                return None
-            vals.append(float(v))
-        return float(sum(vals))
+        vals = [self.lag(pe, field, n) for n in (3, 2, 1, 0)]
+        return None if any(v is None for v in vals) else float(sum(float(v) for v in vals))
 
     def days_in_period(self, pe: date) -> int:
         current = _quarter_end(pe)
@@ -232,7 +248,6 @@ def load_ratio_specs(ratios_json_path: str | Path) -> Dict[str, RatioSpec]:
         out[rn] = RatioSpec(rn, s["pillar"], s["core_or_val"], s["type"], s.get("formula", ""), s.get("na_if", []))
     return out
 
-FIN_NUM_FIELDS = ["revenue", "cogs", "gross_profit", "ebit", "net_income", "interest_exp", "total_assets", "total_equity", "current_assets", "current_liabilities", "cash_and_eq", "st_investments", "receivables", "inventory", "debt_st", "debt_lt", "cfo", "capex", "shares_out", "shares_diluted"]
 
 
 def fill_missing_t0_dates(conn) -> None:
@@ -331,14 +346,14 @@ def fetch_prices_for_pairs(conn, pairs: List[Tuple[str, date]]) -> Dict[Tuple[st
     return {(t, d): float(px) for (t, d, px) in rows if px is not None}
 
 
-def compute_ratios_for_ticker(ticker: str, df_t: pd.DataFrame, ratio_specs: Dict[str, RatioSpec], price_map: Dict[Tuple[str, date], float]) -> pd.DataFrame:
+def compute_ratios_for_ticker(ticker: str, df_t: pd.DataFrame, ratio_specs: Dict[str, RatioSpec], price_map: Dict[Tuple[str, date], float], cpi: Optional[Mapping[date, float]] = None) -> pd.DataFrame:
     rows = [dict(r._asdict()) for r in df_t.itertuples(index=False)]
     for rec in rows:
         for k, v in list(rec.items()):
             if pd.isna(v):
                 rec[k] = None
     rows = derive_fields_per_ticker(rows)
-    qs = QuarterSeries(rows)
+    qs = QuarterSeries(rows, cpi)
     out = []
     for rec in rows:
         pe, vt = rec["period_end"], str(rec["version_tag"])
@@ -385,7 +400,8 @@ def compute_all_ratios(conn, ratios_json_path: str, since_period_end: Optional[s
     fin = apply_unit_scale(fin)
     pairs = [(str(r.ticker), r.t0_date) for r in fin[["ticker", "t0_date"]].dropna().drop_duplicates().itertuples(index=False)]
     price_map = fetch_prices_for_pairs(conn, pairs)
-    parts = [compute_ratios_for_ticker(str(t), g, ratio_specs, price_map) for t, g in fin.groupby("ticker", sort=False)]
+    cpi = load_cpi_index(conn)
+    parts = [compute_ratios_for_ticker(str(t), g, ratio_specs, price_map, cpi) for t, g in fin.groupby("ticker", sort=False)]
     return pd.concat(parts, axis=0) if parts else pd.DataFrame()
 
 

@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from src.analytics.visible_reports import fetch_visible_reports
 from psycopg2.extras import execute_values
 
 
@@ -26,27 +27,20 @@ def build_decile_map(
     """
     w_end = pd.to_datetime(window_end).date()
 
-    df = pd.read_sql(
+    observations = pd.read_sql(
         """
-        SELECT
-          f.ticker,
-          f.period_end,
-          f.version_tag,
-          f.t0_date,
-          COALESCE(u.sector_code,'NONFIN') AS sector_code,
-          s.rsc_core_norm,
-          a.alpha_real
-        FROM core.financials_quarterly f
-        JOIN analytics.rsc_summary_quarterly s
-          ON s.ticker=f.ticker AND s.period_end=f.period_end AND s.version_tag=f.version_tag
-        JOIN analytics.alpha_realized a
-          ON a.ticker=f.ticker AND a.t0_date=f.t0_date AND a.horizon_days=%(h)s
-        LEFT JOIN core.universe_stocks u ON u.ticker=f.ticker
-        WHERE f.t0_date IS NOT NULL
-          AND f.t0_date <= %(we)s
+        SELECT s.ticker, s.period_end, s.version_tag, s.rsc_core_norm,
+               a.t0_date, a.alpha_real, COALESCE(u.sector_code,'NONFIN') AS sector_code
+        FROM analytics.rsc_summary_quarterly s
+        JOIN analytics.alpha_realized a ON a.ticker=s.ticker AND a.horizon_days=%(h)s
+        LEFT JOIN core.universe_stocks u ON u.ticker=s.ticker
         """,
-        conn, params={"h": int(horizon_days), "we": w_end}
+        conn, params={"h": int(horizon_days)}
     )
+    for column in ("period_end", "t0_date"):
+        observations[column] = pd.to_datetime(observations[column]).dt.date
+    df = fetch_visible_reports(conn, w_end).merge(
+        observations, on=["ticker", "period_end", "version_tag", "t0_date"])
     if df.empty:
         empty_map = pd.DataFrame(columns=["sector_code","horizon_days","bucket_count","bucket_id","mu_alpha","sigma_alpha","n_obs","window_end"])
         empty_thr = pd.DataFrame(columns=["sector_code","horizon_days","bucket_count","window_end","breakpoints"])

@@ -139,7 +139,7 @@ def test_config_rejects_invalid_contract(patch):
 
 
 def test_checked_in_gyo_config_loads_and_has_canonical_sha():
-    config = GyoValuationConfig.from_json_file("config/gyo_valuation.pd_nav_v1.json")
+    config = GyoValuationConfig.from_json_file("config/gyo_valuation.pd_nav_v2.json")
     assert config.valuation_profile == "GYO_PD_NAV"
     assert config.source_nav_profile == "GYO_REPORTED_NAV"
     assert len(config.config_sha256) == 64

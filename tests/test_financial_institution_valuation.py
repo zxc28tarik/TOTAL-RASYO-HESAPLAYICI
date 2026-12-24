@@ -373,7 +373,7 @@ def test_beklenmeyen_follow_context_reddedilir():
 def test_paketlenen_config_yuklenir():
     from pathlib import Path
     c = FinancialInstitutionValuationConfig.load(
-        Path("config/financial_institution_valuation.pb_pe_v1.json")
+        Path("config/financial_institution_valuation.pb_pe_v2.json")
     )
     assert c.valuation_profile == "FINANCIAL_INSTITUTION_PB_PE"
     assert c.pb_weight + c.pe_weight == pytest.approx(1.0)

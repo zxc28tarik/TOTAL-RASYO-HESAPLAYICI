@@ -28,28 +28,28 @@
   "ranking": [
     {
       "decision": "AL",
-      "m2_score": 0.74,
+      "m2_score": 0.9,
       "rank": 1,
       "ticker": "YKBNK",
-      "total_rasyo_100": 70.66,
+      "total_rasyo_100": 76.85,
       "v_conf": 0.8,
       "valuation_status": "OK"
     },
     {
-      "decision": "IZLE",
-      "m2_score": 0.7309019897241714,
+      "decision": "AL",
+      "m2_score": 0.8848366495402857,
       "rank": 2,
       "ticker": "AKBNK",
-      "total_rasyo_100": 66.69607958896687,
+      "total_rasyo_100": 70.31928273391,
       "v_conf": 0.8,
       "valuation_status": "OK"
     },
     {
-      "decision": "IZLE",
-      "m2_score": 0.668,
+      "decision": "AL",
+      "m2_score": 0.78,
       "rank": 3,
       "ticker": "GARAN",
-      "total_rasyo_100": 65.98,
+      "total_rasyo_100": 69.65,
       "v_conf": 0.5599999999999999,
       "valuation_status": "OK"
     }

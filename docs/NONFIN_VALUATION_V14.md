@@ -59,7 +59,7 @@ make self-audit-nonfin-valuation
 ```bash
 python -m src.app.cli run-nonfin-batch \
   --analysis-at 2026-08-05T20:00:00+03:00 \
-  --valuation-config config/nonfin_valuation.relative_v1.json \
+  --valuation-config config/nonfin_valuation.relative_v2.json \
   --routing-config config/sector_routing.v1.json
 ```
 

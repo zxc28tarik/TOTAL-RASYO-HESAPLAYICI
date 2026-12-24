@@ -362,7 +362,7 @@ def _validate_report(
             f"results.{ticker}.total_rasyo", total,
             {
                 "module_scores", "weights", "contributions", "base_score",
-                "good_count_ge8", "veto_threshold", "veto_factor", "veto_flag",
+                "good_count_ge8", "quality_floor", "veto_factor", "veto_flag",
                 "final_score", "total_rasyo_100", "decision",
             },
         )
@@ -379,13 +379,13 @@ def _validate_report(
         total_100 = _finite(f"{ticker}.total_rasyo_100", total.get("total_rasyo_100"), minimum=0.0, maximum=100.0)
         if not math.isclose(total_100, final_score * 100.0, rel_tol=0, abs_tol=1e-10):
             raise KapBankBatchPersistenceError(f"{ticker} total_rasyo_100 final_score ile eslesmiyor")
-        good_count = _python_int(f"{ticker}.good_count_ge8", total.get("good_count_ge8"))
-        veto_threshold = _python_int(f"{ticker}.veto_threshold", total.get("veto_threshold"))
+        _python_int(f"{ticker}.good_count_ge8", total.get("good_count_ge8"))
+        quality_floor = _finite(f"{ticker}.quality_floor", total.get("quality_floor"), minimum=0.0, maximum=1.0)
         veto_factor = _finite(f"{ticker}.veto_factor", total.get("veto_factor"), minimum=0.0, maximum=1.0)
         veto_flag = _strict_bool(f"{ticker}.veto_flag", total.get("veto_flag"))
-        expected_veto = good_count < veto_threshold
+        expected_veto = float(modules["M1"]) < quality_floor
         if veto_flag != expected_veto:
-            raise KapBankBatchPersistenceError(f"{ticker} veto_flag good_count/veto_threshold ile eslesmiyor")
+            raise KapBankBatchPersistenceError(f"{ticker} veto_flag M1/quality_floor ile eslesmiyor")
         expected_final = base_score * veto_factor if expected_veto else base_score
         if not math.isclose(final_score, expected_final, rel_tol=0, abs_tol=1e-12):
             raise KapBankBatchPersistenceError(f"{ticker} final_score veto zinciriyle eslesmiyor")

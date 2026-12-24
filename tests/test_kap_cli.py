@@ -380,7 +380,7 @@ def test_run_kap_bank_db_cli_reads_database_and_prints_summary(monkeypatch, caps
     assert captured["horizon_days"] == 42
     assert captured["max_context_age_days"] == 5
     assert captured["pipeline_version"] == "DB_V8"
-    assert captured["total_weights"]["M2"] == pytest.approx(0.40)
+    assert captured["total_weights"]["M2"] == pytest.approx(0.35)
     assert conn.closed is True
 
 

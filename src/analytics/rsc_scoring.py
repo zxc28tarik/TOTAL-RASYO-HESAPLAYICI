@@ -6,7 +6,17 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src.analytics.cross_section import mid_percentile
 from src.ingest.sector_routing import SUPPORTED_SECTOR_FAMILIES
+
+
+# Oranlarin (politika agirligiyla) en az yarisi yoksa not uretilmez.
+MIN_COVERAGE = 0.50
+# good_count_ge8 bu kadar oran varmis gibi olceklenir: 10 oranli banka ile
+# 26 oranli sanayi sirketinin sayisi karsilastirilabilir olsun.
+GOOD_COUNT_SCALE = 26
+# Ucuzluk icin en az iki carpan gerekir.
+MIN_VAL_MULTIPLES = 2
 
 
 @dataclass(frozen=True)
@@ -71,10 +81,6 @@ def safe_zscore(x: pd.Series) -> pd.Series:
     return (x - mu) / sd
 
 
-def pct_rank(x: pd.Series) -> pd.Series:
-    return x.rank(pct=True, method="average")
-
-
 def sigmoid(z: pd.Series) -> pd.Series:
     return 1.0 / (1.0 + np.exp(-z))
 
@@ -124,12 +130,15 @@ def _sector_neutral_percentiles(
     def _pool_pct(pool: pd.Series) -> pd.Series:
         w = winsorize_series(pool, p=winsor_p)
         w = apply_ratio_direction(meta, w)
-        return pct_rank(w)
+        return mid_percentile(w)
 
     groups = pd.Series({t: group_of.get(str(t), "NONFIN") for t in x.index})
-    counts = groups.value_counts()
+    counts = groups[x.notna()].value_counts()
     big_groups = set(counts[counts >= min_group_size].index)
 
+    # Birkac sirketlik havuzda yuzdelik uydurma olurdu (tek sirket = tam puan).
+    if int(x.notna().sum()) < min_group_size:
+        return pd.Series(np.nan, index=x.index, dtype=float)
     global_pct = _pool_pct(x)
     out = global_pct.copy()
     for g in big_groups:
@@ -138,15 +147,41 @@ def _sector_neutral_percentiles(
     return out
 
 
-def _policy_weight(rn: str, meta: RatioMeta, policy: Optional[dict]) -> float:
-    """Aggregation weight of a CORE ratio for a given sector policy."""
+def _policy_weights(rn: str, meta: RatioMeta, policy: Optional[dict]) -> Tuple[float, float]:
+    """(pillar weight, ratio weight inside its pillar) for a sector policy."""
     if not policy:
-        return 1.0
+        return 1.0, 1.0
     pw = policy.get("pillar_weights_override", {}) or {}
     rw = policy.get("ratio_weights_override", {}) or {}
-    pillar_w = float(pw.get(meta.pillar, 1.0)) if pw else 1.0
-    ratio_w = float(rw.get(rn, 1.0)) if rw else 1.0
-    return max(pillar_w * ratio_w, 0.0)
+    return max(float(pw.get(meta.pillar, 1.0)), 0.0), max(float(rw.get(rn, 1.0)), 0.0)
+
+
+def _aggregate_core(core: pd.DataFrame) -> pd.DataFrame:
+    """Oran -> sutun ortalamasi -> sutun agirlikli sirket notu.
+
+    Agirlik sutuna aittir; bir sutunda daha cok oran bulunmasi onu
+    buyutmez. Eksik oran ortalamadan cikar, NaN olarak yayilmaz; kapsam
+    MIN_COVERAGE altindaysa not verilmez.
+    """
+    d = core.assign(valid=core["score_1_10"].notna())
+    d["w_valid"] = d["ratio_w"].where(d["valid"], 0.0)
+    d["ws"] = (d["ratio_w"] * d["score_1_10"]).where(d["valid"], 0.0)
+    pillars = d.groupby(["ticker", "pillar"]).agg(
+        pillar_w=("pillar_w", "first"), w_all=("ratio_w", "sum"),
+        w_valid=("w_valid", "sum"), ws=("ws", "sum"))
+    pillars["covered"] = pillars["pillar_w"] * pillars["w_valid"] / pillars["w_all"]
+    present = pillars["w_valid"] > 0
+    pillars["pw_present"] = pillars["pillar_w"].where(present, 0.0)
+    pillars["pws"] = (pillars["pillar_w"] * pillars["ws"] / pillars["w_valid"].where(present)).fillna(0.0)
+    t = pillars.groupby("ticker")[["pillar_w", "covered", "pw_present", "pws"]].sum()
+    ok = t["covered"] / t["pillar_w"] >= MIN_COVERAGE - 1e-12
+    good = d[d["score_1_10"] >= 8.0].groupby("ticker").size().reindex(t.index).fillna(0)
+    n_valid = d.groupby("ticker")["valid"].sum()
+    return pd.DataFrame({
+        "score_mean": (t["pws"] / t["pw_present"]).where(ok),
+        "good_count_ge8": (good / n_valid.clip(lower=1) * GOOD_COUNT_SCALE).round().astype(int),
+        "score_std": d.groupby("ticker")["score_1_10"].std(ddof=1).fillna(0.0),
+    })
 
 
 def score_quarter(
@@ -158,7 +193,11 @@ def score_quarter(
     sector_policies: Optional[Dict[str, dict]] = None,
     min_group_size: int = 5,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Score ratios cross-sectionally per (period_end, version_tag).
+    """Score ratios cross-sectionally per period_end.
+
+    Havuz DONEMDIR, surum etiketi degil: resmi KAP hatti her satira ayri bir
+    DERIVED_<hash> etiketi verdigi icin etikete gore gruplamak her sirketi
+    yalniz kendisiyle kiyaslardi. Cagiran, sirket+donem basina tek surum verir.
 
     Sector-neutral mode (sector_group_map given):
     - percentile ranks are computed within sector groups (>= min_group_size members),
@@ -179,7 +218,11 @@ def score_quarter(
     d["is_na"] = d["is_na"].fillna(False).astype(bool)
 
     scores_rows, summary_rows = [], []
-    for (pe, vt), gq in d.groupby(["period_end", "version_tag"], sort=False):
+    for pe, gq in d.groupby("period_end", sort=False):
+        versions = gq[["ticker", "version_tag"]].drop_duplicates()
+        if versions["ticker"].duplicated().any():
+            raise ValueError(f"{pe}: sirket basina tek surum verilmeli")
+        version_of = versions.set_index("ticker")["version_tag"]
         scored_ratio_frames = []
         for rn, gr in gq.groupby("ratio_name", sort=False):
             m = meta.get(rn)
@@ -209,13 +252,13 @@ def score_quarter(
             else:
                 xw = winsorize_series(x, p=winsor_p)
                 xw = apply_ratio_direction(m, xw)
-                pcts = pct_rank(xw)
+                pcts = mid_percentile(xw)
 
             s10 = to_score_1_10(pcts)
             tmp = pd.DataFrame({
                 "ticker": pcts.index,
                 "period_end": pe,
-                "version_tag": vt,
+                "version_tag": version_of.reindex(pcts.index).values,
                 "ratio_name": rn,
                 "pillar": m.pillar,
                 "score_1_10": s10.values,
@@ -233,28 +276,23 @@ def score_quarter(
         if core.empty:
             continue
 
-        # Weighted CORE aggregation using sector policies.
-        if use_sectors and policies:
-            core["agg_w"] = [
-                _policy_weight(rn_, meta[rn_], policies.get(group_of.get(str(t_), "NONFIN")))
-                for rn_, t_ in zip(core["ratio_name"], core["ticker"])
-            ]
-        else:
-            core["agg_w"] = 1.0
-        core = core[core["agg_w"] > 0]
+        weights = [
+            _policy_weights(rn_, meta[rn_], policies.get(group_of.get(str(t_), "NONFIN"))
+                            if use_sectors else None)
+            for rn_, t_ in zip(core["ratio_name"], core["ticker"])
+        ]
+        core["pillar_w"] = [w[0] for w in weights]
+        core["ratio_w"] = [w[1] for w in weights]
+        core = core[(core["pillar_w"] > 0) & (core["ratio_w"] > 0)]
         if core.empty:
             continue
 
-        def _wmean(g: pd.DataFrame) -> float:
-            w = g["agg_w"].to_numpy(dtype=float)
-            s = g["score_1_10"].to_numpy(dtype=float)
-            sw = float(w.sum())
-            return float((w * s).sum() / sw) if sw > 0 else float(np.mean(s))
-
-        agg_mean = core.groupby("ticker").apply(_wmean)
-        agg_std = core.groupby("ticker")["score_1_10"].std(ddof=1)
-        good = core[core["score_1_10"] >= 8.0].groupby("ticker")["score_1_10"].count()
-        rsc_core_norm = ((agg_mean - 1.0) / 9.0).clip(0.0, 1.0)
+        agg = _aggregate_core(core)
+        # Ortalama yuzdelikler 0.5 cevresinde sikisir; kalite modulu yazili
+        # agirligini tasisin diye bilesik not sektor icinde yeniden siralanir.
+        quality = RatioMeta("ALL", "CORE", "HIGHER_BETTER")
+        rsc_core_norm = _sector_neutral_percentiles(
+            agg["score_mean"], group_of, min_group_size, 0.0, quality)
 
         # Valuation axis: cheapness from LOWER_BETTER VAL ratios (PE, PB, PS, EV/EBIT).
         # Size-style VAL proxies (HIGHER_BETTER) are excluded on purpose.
@@ -263,19 +301,20 @@ def score_quarter(
         )].copy()
         if not val.empty:
             val_mean = val.groupby("ticker")["score_1_10"].mean()
-            rsc_val_norm = ((val_mean - 1.0) / 9.0).clip(0.0, 1.0)
+            enough = val.groupby("ticker")["score_1_10"].count() >= MIN_VAL_MULTIPLES
+            rsc_val_norm = ((val_mean - 1.0) / 9.0).clip(0.0, 1.0).where(enough)
         else:
             rsc_val_norm = pd.Series(dtype=float)
 
         out = pd.DataFrame({
-            "ticker": agg_mean.index,
+            "ticker": agg.index,
             "period_end": pe,
-            "version_tag": vt,
+            "version_tag": version_of.reindex(agg.index).values,
             "rsc_core_norm": rsc_core_norm.values,
-            "rsc_val_norm": rsc_val_norm.reindex(agg_mean.index).values,
-            "good_count_ge8": good.reindex(agg_mean.index).fillna(0).astype(int).values,
-            "score_mean": agg_mean.values,
-            "score_std": agg_std.reindex(agg_mean.index).fillna(0.0).values,
+            "rsc_val_norm": rsc_val_norm.reindex(agg.index).values,
+            "good_count_ge8": agg["good_count_ge8"].values,
+            "score_mean": agg["score_mean"].values,
+            "score_std": agg["score_std"].values,
         })
         summary_rows.append(out)
 

@@ -194,7 +194,7 @@ Batch prova:
 ```bash
 python -m src.app.cli run-insurance-batch \
   --analysis-at 2026-08-05T20:00:00+03:00 \
-  --valuation-config config/insurance_valuation.pb_pe_v1.json \
+  --valuation-config config/insurance_valuation.pb_pe_v2.json \
   --routing-config config/sector_routing.v1.json \
   --no-persist
 ```

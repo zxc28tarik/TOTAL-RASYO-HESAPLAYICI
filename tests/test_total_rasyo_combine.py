@@ -131,8 +131,8 @@ def test_uc_modullu_agirlik_kumesi_reddedilir():
 
 def test_varsayilan_agirliklar_kanitlanmis_sozlesme():
     assert resolve_weights() == dict(DEFAULT_WEIGHTS)
-    assert resolve_weights()["M2"] == 0.40
-    assert resolve_weights()["Ek4"] == 0.16
+    assert resolve_weights()["M2"] == 0.35
+    assert resolve_weights()["Ek4"] == 0.15
     assert sum(resolve_weights().values()) == pytest.approx(1.0)
 
 
@@ -151,11 +151,11 @@ def test_skor_compute_total_rasyo_ile_birebir():
 
 
 def test_veto_orkestratorde_yeniden_yazilmaz():
-    """good_count esigin altinda: veto compute_total_rasyo'dan gelmeli."""
-    r = birlestir(module_context=ctx(good=2))
+    """Kalite tabaninin altinda: veto compute_total_rasyo'dan gelmeli."""
+    r = birlestir(module_context=ctx(m1=0.2))
     beklenen = compute_total_rasyo(
-        {"M2": 0.8, "M1": 0.6, "M3": 0.7, "Ek4": 0.5, "Ek1": 0.4, "Ek9": 0.3},
-        good_count_ge8=2)
+        {"M2": 0.8, "M1": 0.2, "M3": 0.7, "Ek4": 0.5, "Ek1": 0.4, "Ek9": 0.3},
+        good_count_ge8=9)
     assert r.veto_flag is True
     assert r.final_score == pytest.approx(beklenen["final_score"])
     assert r.final_score == pytest.approx(r.base_score * 0.60)
@@ -172,13 +172,13 @@ def test_karar_bantlari_kaynaktan():
     assert dusuk.decision == "UZAK"
 
 
-def test_alti_modul_de_katki_verir():
-    """Ek4/Ek1/Ek9 DUSURULMEMELI: degistirince skor degismeli."""
+def test_moduller_yazili_agirligi_kadar_katki_verir():
+    """V2: Ek1 M1 ile ayni bilgi oldugu icin skora girmez; veto girdisidir."""
     taban = birlestir().final_score
     degisik = birlestir(module_context=ctx(ek4=0.9)).final_score
     assert degisik != taban
-    assert degisik - taban == pytest.approx((0.9 - 0.5) * 0.16, abs=1e-9)
-    for key, agirlik in [("ek1", 0.08), ("ek9", 0.06)]:
+    assert degisik - taban == pytest.approx((0.9 - 0.5) * 0.15, abs=1e-9)
+    for key, agirlik in [("ek1", 0.0), ("ek9", 0.10)]:
         yeni = birlestir(module_context=ctx(**{key: 0.9})).final_score
         temel = 0.4 if key == "ek1" else 0.3
         assert yeni - taban == pytest.approx((0.9 - temel) * agirlik, abs=1e-9)
@@ -187,7 +187,7 @@ def test_alti_modul_de_katki_verir():
 def test_katkilar_tanilarda_gorunur():
     r = birlestir()
     assert set(r.diagnostics["contributions"]) == set(MODULE_KEYS)
-    assert r.diagnostics["weights"]["M2"] == 0.40
+    assert r.diagnostics["weights"]["M2"] == 0.35
 
 
 # ============================================ EKSIK BILESEN

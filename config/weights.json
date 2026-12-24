@@ -1,11 +1,14 @@
 {
-  "meta": { "version": "perfect-1.1" },
+  "meta": {
+    "version": "v2",
+    "note": "Onsel agirliklar; gercek veriyle dogrulanmadi."
+  },
   "base_weights": {
-    "M2": 0.4,
-    "M1": 0.18,
-    "M3": 0.12,
-    "Ek4": 0.16,
-    "Ek1": 0.08,
-    "Ek9": 0.06
+    "M2": 0.35,
+    "M1": 0.3,
+    "M3": 0.1,
+    "Ek4": 0.15,
+    "Ek1": 0.0,
+    "Ek9": 0.1
   }
 }

@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 from psycopg2.extras import execute_values
 
-from src.utils.calendar import get_trading_days, add_trading_days
+from src.analytics.visible_reports import fetch_visible_reports
+from src.utils.calendar import get_trading_days, trading_day_offset
 
 
 def _px(conn, ticker: str, d: date) -> Optional[float]:
@@ -43,22 +44,14 @@ def compute_alpha_realized(
     alpha_real = stock_ret - beta_mkt*mkt_ret - beta_sec*(sec_ret - mkt_ret)
     Uses beta_estimates at t0_date (sector-excess factor, same as betas.py).
     """
-    # t0 list from financials (you load quarterlies)
-    q = """
-    SELECT f.ticker, f.t0_date, COALESCE(u.sector_index_code,'XU100') AS sector_index_code
-    FROM core.financials_quarterly f
-    LEFT JOIN core.universe_stocks u ON u.ticker=f.ticker
-    WHERE f.t0_date IS NOT NULL
-    """
-    params = {}
+    # Rapor listesi: gorunen tek surum (CSV + resmi KAP).
+    visible_asof = pd.to_datetime(t0_max).date() if t0_max else date(9999, 12, 30)
+    df = fetch_visible_reports(conn, visible_asof)
     if t0_min:
-        q += " AND f.t0_date >= %(mn)s"
-        params["mn"] = t0_min
-    if t0_max:
-        q += " AND f.t0_date <= %(mx)s"
-        params["mx"] = t0_max
-
-    df = pd.read_sql(q, conn, params=params)
+        df = df[df["t0_date"] >= pd.to_datetime(t0_min).date()]
+    sectors = pd.read_sql("SELECT ticker, sector_index_code FROM core.universe_stocks", conn)
+    df = df.merge(sectors, on="ticker", how="left")
+    df["sector_index_code"] = df["sector_index_code"].fillna(market_index)
     if df.empty:
         return pd.DataFrame(columns=["ticker","t0_date","horizon_days","stock_ret","mkt_ret","sec_ret","alpha_real"])
 
@@ -74,7 +67,9 @@ def compute_alpha_realized(
         if t0 not in trading_days:
             # skip if calendar mismatch
             continue
-        t1 = add_trading_days(t0, horizon_days, trading_days)
+        t1 = trading_day_offset(t0, horizon_days, trading_days)
+        if t1 is None:
+            continue  # pencere henuz tamamlanmadi
         # Guard against look-ahead leakage in historical/backtest runs.
         # If a maximum as-of date is provided, only completed forward windows are allowed.
         if max_allowed_end is not None and t1 > max_allowed_end:

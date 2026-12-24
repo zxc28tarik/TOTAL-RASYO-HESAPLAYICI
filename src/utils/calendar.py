@@ -1,4 +1,5 @@
 from __future__ import annotations
+from bisect import bisect_left, bisect_right
 from datetime import date
 import pandas as pd
 
@@ -29,3 +30,21 @@ def add_trading_days(start: date, n: int, trading_days: list[date]) -> date:
     idx = trading_days.index(start)
     j = idx + n
     return trading_days[-1] if j >= len(trading_days) else trading_days[j]
+
+
+def trading_day_offset(start: date, n: int, trading_days: list[date]) -> date | None:
+    """`start`tan (dahil ilk islem gununden) n islem gunu sonrasi.
+
+    add_trading_days'ten farki: takvim yetmiyorsa son gune KIRPMAZ, None doner.
+    Kirpilmis pencere 4 gunluk getiriyi 63 gunluk diye kaydederdi.
+    """
+    idx = bisect_left(trading_days, start) + n
+    return trading_days[idx] if idx < len(trading_days) else None
+
+
+def holding_window(signal: date, hold_days: int, trading_days: list[date]) -> tuple[date, date] | None:
+    """Sinyal gununun kapanisiyla uretilen karar en erken ERTESI islem gunu uygulanir."""
+    entry_idx = bisect_right(trading_days, signal)
+    if entry_idx + hold_days >= len(trading_days):
+        return None
+    return trading_days[entry_idx], trading_days[entry_idx + hold_days]

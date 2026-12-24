@@ -252,7 +252,7 @@ def test_config_rejects_invalid_contract(patch):
 
 
 def test_checked_in_config_is_valid_and_stable():
-    cfg = HoldingValuationConfig.from_json_file("config/holding_valuation.nav_discount_v1.json")
+    cfg = HoldingValuationConfig.from_json_file("config/holding_valuation.nav_discount_v2.json")
     assert cfg.valuation_profile == "HOLDING_NAV_DISCOUNT"
     assert len(cfg.config_sha256) == 64
 

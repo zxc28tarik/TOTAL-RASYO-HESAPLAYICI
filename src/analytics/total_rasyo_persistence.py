@@ -251,7 +251,7 @@ def _run_row(report: Mapping[str, Any], parmak_izi: str) -> tuple:
         int(s.get("missing_m3_count", 0)), int(s.get("missing_ek4_count", 0)),
         int(s.get("missing_ek1_count", 0)), int(s.get("missing_ek9_count", 0)),
         int(s.get("missing_good_count", 0)),
-        report.get("weights_profile") or "TOTAL_RASYO_SCORE_V1",
+        report.get("weights_profile") or "TOTAL_RASYO_SCORE_V2",
         _canonical_json(report.get("diagnostics"), "report.diagnostics"),
     )
 

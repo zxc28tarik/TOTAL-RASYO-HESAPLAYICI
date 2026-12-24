@@ -183,7 +183,7 @@ def test_config_rejects_invalid_contract(patch):
 
 
 def test_checked_in_config_is_valid_and_stable():
-    cfg = NonfinValuationConfig.from_json_file("config/nonfin_valuation.relative_v1.json")
+    cfg = NonfinValuationConfig.from_json_file("config/nonfin_valuation.relative_v2.json")
     assert cfg.valuation_profile == "NONFIN_RELATIVE_MULTIPLES"
     assert len(cfg.config_sha256) == 64
 

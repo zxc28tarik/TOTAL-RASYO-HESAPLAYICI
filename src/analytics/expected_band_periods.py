@@ -5,6 +5,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+from src.analytics.visible_reports import fetch_visible_reports
 from psycopg2.extras import execute_values
 
 
@@ -93,23 +94,12 @@ def build_expected_band_periods(
     """
     asof = pd.to_datetime(asof_date).date()
 
-    reports = pd.read_sql(
-        """
-        SELECT f.ticker, f.period_end, f.version_tag, f.t0_date,
-               COALESCE(u.sector_code,'NONFIN') AS sector_code
-        FROM core.financials_quarterly f
-        LEFT JOIN core.universe_stocks u ON u.ticker=f.ticker
-        WHERE f.t0_date IS NOT NULL
-          AND f.t0_date <= %(asof)s
-        ORDER BY f.ticker, f.period_end
-        """,
-        conn,
-        params={"asof": asof},
-    )
+    reports = fetch_visible_reports(conn, asof)
     if reports.empty:
         return pd.DataFrame()
-    reports["period_end"] = pd.to_datetime(reports["period_end"]).dt.date
-    reports["t0_date"] = pd.to_datetime(reports["t0_date"]).dt.date
+    sectors = pd.read_sql("SELECT ticker, sector_code FROM core.universe_stocks", conn)
+    reports = reports.merge(sectors, on="ticker", how="left")
+    reports["sector_code"] = reports["sector_code"].fillna("NONFIN")
 
     # Keep last 8 periods per ticker.
     reports = reports.groupby("ticker", group_keys=False).tail(8).reset_index(drop=True)

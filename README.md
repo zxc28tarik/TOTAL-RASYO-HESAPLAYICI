@@ -6,61 +6,28 @@ Ana soru:
 
 > Son 8 dönemde total rasyo notu yükseliyor mu, beklenen fiyat bandları dönem dönem yukarı gidiyor mu, ama gerçek fiyat bu band yükselişini takip etmeyip geride mi kalıyor?
 
+> **Geçerli model V2'dir: [docs/MODEL_V2.md](docs/MODEL_V2.md).** Aşağıda sürüm
+> bölümlerinde anlatılan eski ağırlık, eşik ve "iki eksenli M2" tarihsel kayıttır.
+
 ## Yeni ana mantık
 
-Bu sürümde M1 ve M2 yeniden düzenlendi.
+Skor altı modülden oluşur: ucuzluk (M2, 0,35), kalite (M1, 0,30), 12-1 momentum
+(Ek4, 0,15), 63 günlük alfa (M3, 0,10), düşük oynaklık (Ek9, 0,10) ve yalnız
+raporlanan iyi oran genişliği (Ek1). AL ≥ 0,62, İZLE ≥ 0,52; M1 < 0,25 vetodur.
+Modüllerden biri eksikse karar üretilmez. Ağırlıklar gerçek veriyle henüz
+doğrulanmadı.
 
-### M1 — 8 dönem finansal kalite trendi
+### M1 — kalite
 
-M1 artık sadece son RSC skoru değildir. Şunlara bakar:
+Son dört çeyreğe dayalı oranların sektör içi yüzdeliği: son seviye, 8 dönem
+ortalaması, yıllık değişim ve eğim. Çıktı: `analytics.period_8q_comparison`.
 
-- son 8 finansal dönem total rasyo notu,
-- son dönem notu,
-- önceki dönem notu,
-- 1 dönemlik değişim,
-- 4 dönemlik değişim,
-- 8 dönemlik eğim,
-- güçlü oran sayısı değişimi.
+### M2 — ucuzluk
 
-Çıktı:
-
-```text
-analytics.period_8q_comparison
-```
-
-### M2 — dönemsel beklenen band / fiyatlama sapması
-
-M2 artık tek günlük “fiyat bandın altında mı?” sorusu değildir. Şunları sorar:
-
-- Bu dönem beklenen band ne?
-- Önceki dönem beklenen band neydi?
-- Bugünkü fiyat eski banda göre nerede?
-- Bugünkü fiyat yeni banda göre nerede?
-- Band ortası yükseldi mi?
-- Fiyat band yükselişini takip ediyor mu?
-- Son 8 dönemde band yükselirken fiyat geride mi kalmış?
-- Son 63 günlük trailing alpha bunu destekliyor mu?
-
-Çıktı:
-
-```text
-analytics.expected_band_periods
-analytics.m2_period_comparison
-```
-
-Örnek M2 yorumu:
-
-```text
-Bu dönem beklenen band 28-40.
-Önceki dönem band 24-34.
-Band ortası 29'dan 34'e çıktı.
-Bugünkü fiyat 25.
-Fiyat önceki banda göre bandın alt/orta kısmında, yeni banda göre bandın altında.
-Son 8 dönemde total rasyo notu yükseliyor.
-Beklenen bandlar dönem dönem yukarı gidiyor.
-Fiyat bu band yükselişini takip etmiyor, geride kalıyor.
-Son 63 günlük alpha hâlâ zayıf ama toparlanma varsa fırsat güçlenir.
-```
+Sektör motorunun değerlemesi; motor çalışmadıysa güncel fiyatla emsal çarpanlar
+(F/K, PD/DD, F/S, FD/FVÖK). Beklenen band, XU100'e göre taşınmış bir tanıdır ve
+skora girmez. Çıktılar: `analytics.expected_band_periods`,
+`analytics.m2_period_comparison`.
 
 ### M3 — son 63 işlem günü trailing alpha
 
@@ -96,6 +63,7 @@ psql -f sql/003_decile_thresholds.sql
 psql -f sql/005_backtest_tables.sql
 psql -f sql/006_trailing_alpha_period_m2_tables.sql
 psql -f sql/007_valuation_and_backtest_ext.sql
+psql -f sql/043_cpi_index.sql
 ```
 
 Ya da Makefile ile:
@@ -163,6 +131,7 @@ core.financials_quarterly
 python -m src.app.cli backtest \
   --start 2024-01-01 --end 2026-01-01 \
   --rebalance step5 --hold 20 \
+  --cost-bps 20 --risk-free 0.40 \
   --ensure-scores \
   --ratios config/ratios.json --sectors config/sectors.json --weights config/weights.json
 ```

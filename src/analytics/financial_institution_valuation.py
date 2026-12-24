@@ -197,8 +197,8 @@ class FinancialInstitutionValuationConfig:
     minimum_source_confidence: float = 0.40
     max_halfwidth: float = 1.25
     band_width_shadow_mode: bool = True
-    valuation_axis_weight: float = 0.65
-    follow_axis_weight: float = 0.35
+    valuation_axis_weight: float = 1.0
+    follow_axis_weight: float = 0.0
     # F/K yalnizca kar surdurulebilir gorundugunde acilir.
     minimum_pe_roe: float = 0.02
     # Aktif kalitesi guven katsayilari (yer tutucu; gercek dagilimla kalibre edilecek)

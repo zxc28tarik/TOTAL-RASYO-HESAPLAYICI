@@ -151,7 +151,7 @@ def test_bank_m2_uses_only_two_score_axes_and_keeps_diagnostics_separate():
     assert result["valuation_usable"] is True
 
 
-def test_missing_price_neutralizes_valuation_but_lag_axis_survives():
+def test_missing_price_neutralizes_valuation_and_lag_axis_never_scores():
     valuation = run_bank_valuation(
         canonical(),
         BankValuationInputs(coe=COE, macro_cap=MACRO, band_width_shadow_mode=False),
@@ -162,7 +162,8 @@ def test_missing_price_neutralizes_valuation_but_lag_axis_survives():
     )
     assert result["s_val_effective"] == 0.5
     assert result["valuation_usable"] is False
-    assert result["m2_score"] == pytest.approx(0.5 + 0.4 * 0.3)
+    assert result["m2_score"] == 0.5
+    assert result["s_lag_effective"] == 0.8  # tani olarak saklanir
 
 
 def test_batch_uses_leave_one_out_sector_scales():

@@ -140,11 +140,10 @@ def _score(name: str, value: Any) -> tuple[Optional[float], bool, Optional[str]]
 
 def _good_count(value: Any) -> tuple[Optional[int], bool, Optional[str]]:
     """
-    Veto girdisi. SOZLESME 7: eksikse SIFIR VARSAYILMAZ.
+    Iyi oran sayisi. SOZLESME 7: eksikse SIFIR VARSAYILMAZ.
 
-    Sifir varsaymak `good_count < veto_threshold` kosulunu dogurur ve skoru
-    0.60 ile carpar -- yani eksik veri SESSIZCE CEZAYA donusur. Bu, tahmin
-    uretmenin bir baska bicimidir.
+    Sifir varsaymak eksik veriyi "hic iyi orani yok" diye raporlardi. Bu,
+    tahmin uretmenin bir baska bicimidir.
     """
     if is_missing_like(value):
         return None, True, "GOOD_COUNT_KAYNAGI_YOK"

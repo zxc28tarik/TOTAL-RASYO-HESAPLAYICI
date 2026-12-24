@@ -158,8 +158,8 @@ class NonfinValuationConfig:
     minimum_coverage_weight: float = 0.50
     max_halfwidth: float = 1.25
     band_width_shadow_mode: bool = True
-    valuation_axis_weight: float = 0.60
-    follow_axis_weight: float = 0.40
+    valuation_axis_weight: float = 1.0
+    follow_axis_weight: float = 0.0
     max_price_age_days: int = 7
 
     @classmethod
@@ -218,8 +218,8 @@ class NonfinValuationConfig:
         shadow = data.get("band_width_shadow_mode", True)
         if type(shadow) is not bool:
             raise NonfinValuationError("band_width_shadow_mode Python bool olmali")
-        axis_weight = _finite_number("valuation_axis_weight", data.get("valuation_axis_weight", 0.60), minimum=0.0, maximum=1.0)
-        follow_weight = _finite_number("follow_axis_weight", data.get("follow_axis_weight", 0.40), minimum=0.0, maximum=1.0)
+        axis_weight = _finite_number("valuation_axis_weight", data.get("valuation_axis_weight", 1.0), minimum=0.0, maximum=1.0)
+        follow_weight = _finite_number("follow_axis_weight", data.get("follow_axis_weight", 0.0), minimum=0.0, maximum=1.0)
         if not math.isclose(axis_weight + follow_weight, 1.0, abs_tol=1e-12, rel_tol=0.0):
             raise NonfinValuationError("M2 eksen agirliklari toplami 1 olmali")
         max_price_age_days = data.get("max_price_age_days", 7)

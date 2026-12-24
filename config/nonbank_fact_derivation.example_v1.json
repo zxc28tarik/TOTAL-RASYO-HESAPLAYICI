@@ -1,11 +1,11 @@
 {
   "derivation_profile": "KAP_NONBANK_CORE_EXAMPLE",
-  "derivation_version": 1,
+  "derivation_version": 2,
   "semantic_profile": "KAP_NONBANK_IFRS_EXAMPLE",
   "semantic_version": 1,
   "sector_families": ["NONFIN", "HOLDING", "GYO", "INSURANCE", "FINANCIAL"],
   "currency": "TRY",
-  "target_periods": 8,
+  "target_periods": 11,
   "history_periods": 12,
   "field_map": {
     "revenue": "REVENUE",
@@ -33,5 +33,6 @@
   "required_fields": ["revenue", "net_income", "total_assets", "total_equity"],
   "minimum_present_fields": ["revenue", "net_income", "total_assets", "total_equity"],
   "minimum_present_count": 2,
-  "derive_gross_profit": true
+  "derive_gross_profit": true,
+  "inflation_accounting": {"families": ["NONFIN", "HOLDING", "GYO"], "start": "2023-12-31"}
 }

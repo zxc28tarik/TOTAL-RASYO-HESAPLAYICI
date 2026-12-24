@@ -45,6 +45,7 @@ import pandas as pd
 
 from src.analytics.bank_batch_pipeline import daily_price_cutoff_date
 from src.analytics.ratios_calc import _quarter_end, _shift_quarter_end
+from src.ingest.cpi import load_cpi_index
 from src.utils.calendar import get_trading_days, next_trading_day
 
 ISTANBUL_TZ = timezone(timedelta(hours=3))
@@ -197,7 +198,7 @@ def fetch_price_at_t0(conn: Any, *, ticker: str, t0_date: date,
 
 
 def _sum4q(periods: Mapping[date, ValFinancialRow], anchor: date,
-          field: str) -> Optional[float]:
+          field: str, cpi: Mapping[date, float] | None = None) -> Optional[float]:
     toplam = 0.0
     for offset in (-3, -2, -1, 0):
         pe = _shift_quarter_end(anchor, offset)
@@ -207,12 +208,18 @@ def _sum4q(periods: Mapping[date, ValFinancialRow], anchor: date,
         deger = getattr(row, field)
         if deger is None:
             return None
+        if cpi:
+            # Anchor ceyreginin satin alma gucu; eksik TUFE'de toplam uretilmez.
+            if pe not in cpi or _quarter_end(anchor) not in cpi:
+                return None
+            deger = float(deger) * cpi[_quarter_end(anchor)] / cpi[pe]
         toplam += float(deger)
     return toplam
 
 
 def _compute_val_ratios_for_row(
     periods: Mapping[date, ValFinancialRow], anchor: date, *, price: Optional[float],
+    cpi: Mapping[date, float] | None = None,
 ) -> dict[str, Optional[float]]:
     row = periods[anchor]
     shares = row.shares_out
@@ -224,14 +231,14 @@ def _compute_val_ratios_for_row(
     market_cap = price * float(shares)
     sonuc["MARKET_CAP_PROXY"] = market_cap
 
-    net_income_4q = _sum4q(periods, anchor, "net_income")
+    net_income_4q = _sum4q(periods, anchor, "net_income", cpi)
     if net_income_4q is not None and net_income_4q > 0:
         sonuc["PE_TTM"] = market_cap / net_income_4q
 
     if row.total_equity is not None and row.total_equity > 0:
         sonuc["PB"] = market_cap / float(row.total_equity)
 
-    revenue_4q = _sum4q(periods, anchor, "revenue")
+    revenue_4q = _sum4q(periods, anchor, "revenue", cpi)
     if revenue_4q is not None and revenue_4q > 0:
         sonuc["PS_TTM"] = market_cap / revenue_4q
 
@@ -243,7 +250,7 @@ def _compute_val_ratios_for_row(
         borc = float(debt_st or 0.0) + float(debt_lt or 0.0)
         ev = max(market_cap + borc - (float(cash) + float(sti)), 0.0)
         sonuc["EV_PROXY"] = ev
-        ebit_4q = _sum4q(periods, anchor, "ebit")
+        ebit_4q = _sum4q(periods, anchor, "ebit", cpi)
         if ebit_4q is not None and ebit_4q > 0:
             sonuc["EV_EBIT_TTM"] = ev / ebit_4q
 
@@ -267,13 +274,14 @@ def compute_val_ratios_asof(
                                      "ratio_name", "ratio_value", "is_na"])
 
     trading_days = get_trading_days(conn)
+    cpi = load_cpi_index(conn)
     satirlar: list[dict] = []
     for ticker, periods in financials.items():
         for pe, row in sorted(periods.items()):
             t0 = resolve_t0_date(row.published_at, trading_days)
             fiyat = fetch_price_at_t0(conn, ticker=ticker, t0_date=t0,
                                       analysis_at=analysis)
-            degerler = _compute_val_ratios_for_row(periods, pe, price=fiyat)
+            degerler = _compute_val_ratios_for_row(periods, pe, price=fiyat, cpi=cpi)
             for ratio_name, deger in degerler.items():
                 satirlar.append({
                     "ticker": ticker, "period_end": pe, "version_tag": row.version_tag,

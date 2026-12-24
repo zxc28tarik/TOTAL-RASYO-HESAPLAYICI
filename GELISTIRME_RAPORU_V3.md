@@ -1,5 +1,7 @@
 # Geliştirme Raporu — v3 Finansal Mantık Güncellemeleri
 
+> **V2 notu:** Ağırlık, eşik, veto ve M2 bileşimi değişti; geçerli tanım [docs/MODEL_V2.md](docs/MODEL_V2.md).
+
 Bu sürümde dört geliştirme alanı sırayla uygulandı. Amaç, mevcut dönemsel M1/M2/M3 mantığını korurken finansal karşılaştırmaların doğruluğunu artırmaktır.
 
 ## 1) Sektör-nötr skorlama

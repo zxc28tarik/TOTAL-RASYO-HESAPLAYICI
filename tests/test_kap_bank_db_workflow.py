@@ -458,7 +458,7 @@ def test_full_database_read_path_produces_same_three_bank_ranking_without_files(
         "YKBNK", "AKBNK", "GARAN"
     ]
     assert [round(row["total_rasyo_100"], 2) for row in result.report["ranking"]] == [
-        70.66, 66.70, 65.98
+        76.85, 70.32, 69.65
     ]
     assert all(
         row["valuation"]["assumption"]["source"] == "TEST_ASSUMPTION"

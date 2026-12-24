@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from typing import Optional
+from bisect import bisect_right
+from datetime import date
+from typing import Callable, Mapping, Optional
 
 import numpy as np
 import pandas as pd
+from src.analytics.rsc_scoring import (
+    MIN_VAL_MULTIPLES, RatioMeta, _sector_neutral_percentiles)
+from src.analytics.visible_reports import fetch_visible_reports
 from psycopg2.extras import execute_values
 
 
@@ -118,18 +123,20 @@ def _position_tr(pos: str) -> str:
     }.get(pos, "konumu hesaplanamadı")
 
 
-def _label(m2: float, current_pos: str, follow_gap: Optional[float], quality_score: Optional[float]) -> str:
+def _label(m2: Optional[float], current_pos: str, follow_gap: Optional[float], quality_score: Optional[float]) -> str:
+    if m2 is None:
+        return "VALUATION_MISSING"
     q = 0.5 if quality_score is None or not np.isfinite(float(quality_score)) else float(quality_score)
     gap = 0.0 if follow_gap is None or not np.isfinite(float(follow_gap)) else float(follow_gap)
-    if current_pos == "ABOVE_HIGH":
-        return "PRICED_OR_OVERPRICED"
-    if current_pos == "BELOW_LOW" and gap > 0.08 and q >= 0.55:
+    if m2 >= 0.52 and current_pos == "BELOW_LOW" and gap > 0.08 and q >= 0.55:
         return "QUALITY_UP_PRICE_LAGGING"
     if m2 >= 0.70:
-        return "UNDERPRICED_AND_LAGGING"
+        return "UNDERPRICED"
     if m2 >= 0.52:
         return "WATCH_MISPRICING"
-    return "FAIR_OR_WEAK"
+    if m2 <= 0.30:
+        return "PRICED_OR_OVERPRICED"
+    return "FAIR"
 
 
 def _commentary(
@@ -144,6 +151,7 @@ def _commentary(
     valuation_support=None,
 ) -> str:
     parts = []
+    parts.append("Bandlar rapor gününden bugüne XU100 getirisiyle taşınmıştır.")
     parts.append(f"Bu dönem beklenen band {_fmt_band(current_low, current_high)}.")
     parts.append(f"Önceki dönem band {_fmt_band(prev_low, prev_high)}.")
     parts.append(f"Band ortası {_fmt_num(prev_mid)}'dan {_fmt_num(current_mid)}'a çıktı." if prev_mid is not None and current_mid is not None and not pd.isna(prev_mid) and not pd.isna(current_mid) and float(current_mid) >= float(prev_mid)
@@ -197,7 +205,188 @@ def _commentary(
     return " ".join(parts)
 
 
-def compute_m2_period_comparison(conn, asof_date: str, horizon_days: int = 63) -> pd.DataFrame:
+PRICE_MULTIPLES = ("PE_TTM", "PB", "PS_TTM")
+CHEAPNESS_MULTIPLES = PRICE_MULTIPLES + ("EV_EBIT_TTM",)
+
+
+def reprice_val_ratios(frame: pd.DataFrame) -> pd.DataFrame:
+    """Rapor gunu carpanlarini guncel fiyata tasir (price_ratio = bugun / t0).
+
+    F/K, PD/DD ve F/S fiyatla dogru orantilidir; FD/FVOK'te yalniz piyasa
+    degeri hareket eder, net borc sabit kalir.
+    """
+    d = frame.copy()
+    for name in PRICE_MULTIPLES:
+        d[name] = d[name] * d["price_ratio"]
+    ev_now = d["EV_PROXY"] + d["MARKET_CAP_PROXY"] * (d["price_ratio"] - 1.0)
+    d["EV_EBIT_TTM"] = (d["EV_EBIT_TTM"] * ev_now / d["EV_PROXY"]).where(
+        (d["EV_PROXY"] > 0) & (ev_now > 0))
+    return d
+
+
+def cheapness_scores(
+    repriced: pd.DataFrame, group_of: Mapping[str, str], min_group_size: int = 5,
+) -> dict[str, float]:
+    """Sektor icinde ucuzluk yuzdeligi (1 = en ucuz); en az iki carpan gerekir."""
+    d = repriced.set_index("ticker")
+    lower_better = RatioMeta("VAL", "VAL", "LOWER_BETTER")
+    scores = pd.DataFrame({
+        name: _sector_neutral_percentiles(d[name], dict(group_of), min_group_size, 0.01, lower_better)
+        for name in CHEAPNESS_MULTIPLES
+    })
+    mean = scores.mean(axis=1).where(scores.notna().sum(axis=1) >= MIN_VAL_MULTIPLES)
+    return {str(t): float(v) for t, v in mean.dropna().items()}
+
+
+def fetch_cheapness(conn, asof: date, group_of: Mapping[str, str]) -> dict[str, float]:
+    reports = fetch_visible_reports(conn, asof)
+    if reports.empty:
+        return {}
+    latest = reports.sort_values("period_end").drop_duplicates("ticker", keep="last")
+    ratios = pd.read_sql(
+        """
+        SELECT ticker, period_end, version_tag, ratio_name, ratio_value
+        FROM analytics.ratios_quarterly
+        WHERE ratio_name = ANY(%(names)s) AND NOT is_na
+        """, conn, params={"names": [*CHEAPNESS_MULTIPLES, "EV_PROXY", "MARKET_CAP_PROXY"]})
+    if ratios.empty:
+        return {}
+    ratios["period_end"] = pd.to_datetime(ratios["period_end"]).dt.date
+    ratios["ratio_value"] = pd.to_numeric(ratios["ratio_value"], errors="coerce")
+    d = latest.merge(ratios, on=["ticker", "period_end", "version_tag"])
+    if d.empty:
+        return {}
+    wide = d.pivot(index="ticker", columns="ratio_name", values="ratio_value").reindex(
+        columns=[*CHEAPNESS_MULTIPLES, "EV_PROXY", "MARKET_CAP_PROXY"]).reset_index()
+    prices = pd.read_sql(
+        """
+        SELECT r.ticker, now.px / t0.px AS price_ratio
+        FROM unnest(%(tickers)s::text[], %(t0)s::date[]) AS r(ticker, t0_date)
+        JOIN LATERAL (
+          SELECT COALESCE(adj_close, close) AS px FROM core.prices_daily p
+          WHERE p.ticker=r.ticker AND p.trade_date <= r.t0_date
+            AND p.trade_date >= r.t0_date - INTERVAL '10 days'
+          ORDER BY p.trade_date DESC LIMIT 1) t0 ON t0.px > 0
+        JOIN LATERAL (
+          SELECT COALESCE(adj_close, close) AS px FROM core.prices_daily p
+          WHERE p.ticker=r.ticker AND p.trade_date <= %(asof)s
+            AND p.trade_date >= %(asof)s::date - INTERVAL '10 days'
+          ORDER BY p.trade_date DESC LIMIT 1) now ON now.px > 0
+        """, conn, params={"tickers": latest["ticker"].tolist(), "t0": latest["t0_date"].tolist(), "asof": asof})
+    prices["price_ratio"] = pd.to_numeric(prices["price_ratio"], errors="coerce")
+    return cheapness_scores(reprice_val_ratios(wide.merge(prices, on="ticker")), group_of)
+
+
+def _market_growth(conn, asof: date, market_index: str = "XU100") -> Callable[[date], float]:
+    """t0 -> XU100(asof) / XU100(t0). Endeks yoksa 1.0 (nominal band)."""
+    ix = pd.read_sql(
+        """
+        SELECT trade_date, close FROM core.index_prices_daily
+        WHERE index_code=%(i)s AND trade_date <= %(asof)s AND close > 0 ORDER BY trade_date
+        """, conn, params={"i": market_index, "asof": asof})
+    days = list(pd.to_datetime(ix["trade_date"]).dt.date)
+    close = pd.to_numeric(ix["close"]).tolist()
+
+    def growth(t0: date) -> float:
+        i = bisect_right(days, t0) - 1
+        return 1.0 if i < 0 else float(close[-1]) / float(close[i])
+    return growth
+
+
+def _finite_or_none(value) -> Optional[float]:
+    return float(value) if _is_good_number(value) else None
+
+
+def build_m2_rows(
+    bands: pd.DataFrame,
+    *,
+    asof: date,
+    px_map: Mapping[str, Optional[float]],
+    market_growth: Callable[[date], float],
+    trend_map: Mapping[str, object],
+    alpha_map: Mapping[str, tuple],
+    val_map: Mapping[str, float],
+) -> pd.DataFrame:
+    """V2: m2_final = sektor ici guncel ucuzluk. Band, takip ve sureklilik
+    piyasaya gore duzeltilmis TANILARDIR; skora girmezler."""
+    rows = []
+    for ticker, g in bands.groupby("ticker", sort=False):
+        ticker = str(ticker)
+        g = g.sort_values("period_end").tail(8).reset_index(drop=True)
+        current_px = px_map.get(ticker)
+        if current_px is None:
+            continue
+        # Butun tutarlar bugunku piyasa seviyesine tasinir: piyasayla birlikte
+        # hareket eden hisse ne ucuzlamis ne pahalanmis sayilir.
+        growth = g["t0_date"].map(market_growth).astype(float)
+        for column in ("p_exp_low", "p_exp_mid", "p_exp_high", "p0"):
+            g[column] = g[column].astype(float) * growth
+        cur = g.iloc[-1]
+        prev = g.iloc[-2] if g.shape[0] >= 2 else cur
+
+        c_low, c_mid, c_high = float(cur.p_exp_low), float(cur.p_exp_mid), float(cur.p_exp_high)
+        p_low, p_mid, p_high = float(prev.p_exp_low), float(prev.p_exp_mid), float(prev.p_exp_high)
+        prev_pos = _band_pos(current_px, p_low, p_mid, p_high)
+        current_pos = _band_pos(current_px, c_low, c_mid, c_high)
+
+        band_mid_change = (c_mid / p_mid - 1.0) if p_mid > 0 else None
+        price_change = (current_px / float(prev.p0) - 1.0) if float(prev.p0) > 0 else None
+        follow_gap = (band_mid_change - price_change) if band_mid_change is not None and price_change is not None else None
+
+        band_mids = g["p_exp_mid"].tolist()
+        band_slope = _slope(band_mids)
+        price_to_mid = [p / m for p, m in zip(g["p0"], band_mids) if np.isfinite(m) and m > 0 and np.isfinite(p)]
+        price_to_mid_latest = (current_px / c_mid) if c_mid > 0 else None
+        price_to_mid_avg = float(np.mean(price_to_mid)) if price_to_mid else None
+        price_to_mid_slope = _slope(price_to_mid)
+
+        persistence = 0.5
+        if band_slope is not None and price_to_mid_latest is not None:
+            if band_slope > 0:
+                lag_part = float(np.clip((1.0 - price_to_mid_latest) / 0.35, 0.0, 1.0))
+                worsen_part = 0.5 if price_to_mid_slope is None else float(np.clip(0.5 - price_to_mid_slope / 0.10, 0.0, 1.0))
+                persistence = float(np.clip(0.70 * lag_part + 0.30 * worsen_part, 0.0, 1.0))
+            else:
+                persistence = float(np.clip((1.0 - price_to_mid_latest) / 0.50, 0.0, 0.7))
+
+        trend_row = trend_map.get(ticker)
+        quality_score = _finite_or_none(getattr(trend_row, "quality_trend_score", None))
+        score_slope_8q = _finite_or_none(getattr(trend_row, "score_slope_8q", None))
+        alpha_val, alpha_score = alpha_map.get(ticker, (None, None))
+        alpha_support = _alpha_support_score(alpha_val) if alpha_score is None else float(alpha_score)
+        band_score = _discount_score(current_px, c_low, c_mid, c_high)
+        follow = _follow_score(follow_gap)
+        quality_support = 0.5 if quality_score is None else quality_score
+        m2_final = _finite_or_none(val_map.get(ticker))
+        rows.append((
+            ticker, asof, cur.period_end, prev.period_end,
+            c_low, c_mid, c_high, p_low, p_mid, p_high, current_px,
+            prev_pos, current_pos, band_mid_change, price_change, follow_gap,
+            band_slope, price_to_mid_latest, price_to_mid_avg, alpha_val,
+            band_score, follow, persistence, alpha_support, quality_support, m2_final,
+            m2_final, _label(m2_final, current_pos, follow_gap, quality_score),
+            _commentary(
+                c_low, c_mid, c_high, p_low, p_mid, p_high, current_px, prev_pos, current_pos,
+                score_slope_8q, band_slope, follow_gap, alpha_val, valuation_support=m2_final),
+        ))
+    return pd.DataFrame(rows, columns=[
+        "ticker", "asof_date", "latest_period_end", "prev_period_end",
+        "current_p_exp_low", "current_p_exp_mid", "current_p_exp_high",
+        "prev_p_exp_low", "prev_p_exp_mid", "prev_p_exp_high",
+        "current_px", "price_pos_prev_band", "price_pos_current_band",
+        "band_mid_change_1q", "price_change_since_prev_period", "follow_gap_1q",
+        "band_mid_slope_8q", "price_to_band_mid_latest", "price_to_band_mid_avg_8q",
+        "alpha_trailing_63d", "m2_band_score", "m2_follow_score", "m2_persistence_score",
+        "m2_alpha_support_score", "m2_quality_support_score", "m2_valuation_support_score",
+        "m2_final", "m2_label", "m2_commentary"
+    ])
+
+
+def compute_m2_period_comparison(
+    conn, asof_date: str, horizon_days: int = 63,
+    sector_group_map: Optional[Mapping[str, str]] = None,
+    trend_asof: Optional[date] = None,
+) -> pd.DataFrame:
     asof = pd.to_datetime(asof_date).date()
     bands = pd.read_sql(
         """
@@ -216,7 +405,6 @@ def compute_m2_period_comparison(conn, asof_date: str, horizon_days: int = 63) -
     for c in ["p_exp_low", "p_exp_mid", "p_exp_high", "p0", "total_ratio_score", "rsc_core_norm"]:
         bands[c] = pd.to_numeric(bands[c], errors="coerce")
 
-    tickers = bands["ticker"].astype(str).unique().tolist()
     px = pd.read_sql(
         """
         SELECT DISTINCT ON (ticker) ticker, COALESCE(adj_close, close) AS current_px
@@ -225,17 +413,12 @@ def compute_m2_period_comparison(conn, asof_date: str, horizon_days: int = 63) -
         ORDER BY ticker, trade_date DESC
         """,
         conn,
-        params={"tickers": tickers, "asof": asof},
+        params={"tickers": bands["ticker"].astype(str).unique().tolist(), "asof": asof},
     )
-    px_map = {str(r.ticker): None if r.current_px is None else float(r.current_px) for r in px.itertuples(index=False)} if not px.empty else {}
-
     trend = pd.read_sql(
         "SELECT * FROM analytics.period_8q_comparison WHERE asof_date=%(asof)s",
-        conn,
-        params={"asof": asof},
+        conn, params={"asof": trend_asof or asof},
     )
-    trend_map = {str(r.ticker): r for r in trend.itertuples(index=False)} if not trend.empty else {}
-
     alpha = pd.read_sql(
         """
         SELECT ticker, alpha_trailing, alpha_score
@@ -245,119 +428,15 @@ def compute_m2_period_comparison(conn, asof_date: str, horizon_days: int = 63) -
         conn,
         params={"asof": asof, "h": int(horizon_days)},
     )
-    alpha_map = {str(r.ticker): (None if r.alpha_trailing is None else float(r.alpha_trailing), None if r.alpha_score is None else float(r.alpha_score)) for r in alpha.itertuples(index=False)} if not alpha.empty else {}
-
-    # Valuation axis: latest reported-period rsc_val_norm per ticker (cheapness percentile).
-    val = pd.read_sql(
-        """
-        SELECT DISTINCT ON (s.ticker) s.ticker, s.rsc_val_norm
-        FROM analytics.rsc_summary_quarterly s
-        JOIN core.financials_quarterly f
-          ON f.ticker=s.ticker AND f.period_end=s.period_end AND f.version_tag=s.version_tag
-        WHERE f.t0_date IS NOT NULL AND f.t0_date <= %(asof)s
-        ORDER BY s.ticker, s.period_end DESC
-        """,
-        conn,
-        params={"asof": asof},
+    return build_m2_rows(
+        bands, asof=asof,
+        px_map={str(r.ticker): _finite_or_none(r.current_px) for r in px.itertuples(index=False)},
+        market_growth=_market_growth(conn, asof),
+        trend_map={str(r.ticker): r for r in trend.itertuples(index=False)},
+        alpha_map={str(r.ticker): (_finite_or_none(r.alpha_trailing), _finite_or_none(r.alpha_score))
+                   for r in alpha.itertuples(index=False)},
+        val_map=fetch_cheapness(conn, asof, sector_group_map or {}),
     )
-    val_map = {str(r.ticker): (None if r.rsc_val_norm is None or pd.isna(r.rsc_val_norm) else float(r.rsc_val_norm)) for r in val.itertuples(index=False)} if not val.empty else {}
-
-    rows = []
-    for ticker, g in bands.groupby("ticker", sort=False):
-        g = g.sort_values("period_end").tail(8).reset_index(drop=True)
-        if g.shape[0] < 1:
-            continue
-        cur = g.iloc[-1]
-        prev = g.iloc[-2] if g.shape[0] >= 2 else cur
-        current_px = px_map.get(str(ticker))
-        if current_px is None:
-            continue
-
-        c_low, c_mid, c_high = float(cur.p_exp_low), float(cur.p_exp_mid), float(cur.p_exp_high)
-        p_low, p_mid, p_high = float(prev.p_exp_low), float(prev.p_exp_mid), float(prev.p_exp_high)
-        prev_pos = _band_pos(current_px, p_low, p_mid, p_high)
-        current_pos = _band_pos(current_px, c_low, c_mid, c_high)
-
-        band_mid_change = (c_mid / p_mid - 1.0) if p_mid and p_mid > 0 else None
-        prev_period_price = float(prev.p0) if prev.p0 is not None and not pd.isna(prev.p0) and float(prev.p0) > 0 else None
-        price_change = (current_px / prev_period_price - 1.0) if prev_period_price else None
-        follow_gap = (band_mid_change - price_change) if band_mid_change is not None and price_change is not None else None
-
-        band_mids = g["p_exp_mid"].astype(float).tolist()
-        period_prices = g["p0"].astype(float).tolist()
-        band_slope = _slope(band_mids)
-        price_to_mid = [p / m for p, m in zip(period_prices, band_mids) if m and np.isfinite(m) and m > 0 and np.isfinite(p)]
-        price_to_mid_latest = (current_px / c_mid) if c_mid > 0 else None
-        price_to_mid_avg = float(np.mean(price_to_mid)) if price_to_mid else None
-        price_to_mid_slope = _slope(price_to_mid)
-
-        # Persistence: band rises while price/band ratio stays low or worsens.
-        persistence = 0.5
-        if band_slope is not None and price_to_mid_latest is not None:
-            if band_slope > 0:
-                lag_part = float(np.clip((1.0 - price_to_mid_latest) / 0.35, 0.0, 1.0))
-                worsen_part = 0.5 if price_to_mid_slope is None else float(np.clip(0.5 - price_to_mid_slope / 0.10, 0.0, 1.0))
-                persistence = float(np.clip(0.70 * lag_part + 0.30 * worsen_part, 0.0, 1.0))
-            else:
-                persistence = float(np.clip((1.0 - price_to_mid_latest) / 0.50, 0.0, 0.7))
-
-        trend_row = trend_map.get(str(ticker))
-        quality_score = None if trend_row is None or trend_row.quality_trend_score is None else float(trend_row.quality_trend_score)
-        score_slope_8q = None if trend_row is None or trend_row.score_slope_8q is None else float(trend_row.score_slope_8q)
-        alpha_val, alpha_score = alpha_map.get(str(ticker), (None, None))
-        alpha_support = _alpha_support_score(alpha_val) if alpha_score is None else float(alpha_score)
-
-        band_score = _discount_score(current_px, c_low, c_mid, c_high)
-        follow = _follow_score(follow_gap)
-        quality_support = 0.5 if quality_score is None else float(np.clip(quality_score, 0.0, 1.0))
-        val_norm = val_map.get(str(ticker))
-        valuation_support = 0.5 if val_norm is None or not np.isfinite(float(val_norm)) else float(np.clip(val_norm, 0.0, 1.0))
-        m2_final = float(np.clip(
-            0.30 * band_score +
-            0.22 * follow +
-            0.18 * persistence +
-            0.10 * alpha_support +
-            0.10 * quality_support +
-            0.10 * valuation_support,
-            0.0, 1.0,
-        ))
-        label = _label(m2_final, current_pos, follow_gap, quality_score)
-        comment = _commentary(
-            c_low, c_mid, c_high,
-            p_low, p_mid, p_high,
-            current_px,
-            prev_pos, current_pos,
-            score_slope_8q,
-            band_slope,
-            follow_gap,
-            alpha_val,
-            valuation_support=None if val_norm is None else valuation_support,
-        )
-
-        rows.append((
-            str(ticker), asof, cur.period_end, prev.period_end,
-            c_low, c_mid, c_high,
-            p_low, p_mid, p_high,
-            current_px,
-            prev_pos, current_pos,
-            band_mid_change, price_change, follow_gap,
-            band_slope, price_to_mid_latest, price_to_mid_avg,
-            alpha_val,
-            band_score, follow, persistence, alpha_support, quality_support, valuation_support,
-            m2_final, label, comment,
-        ))
-
-    return pd.DataFrame(rows, columns=[
-        "ticker", "asof_date", "latest_period_end", "prev_period_end",
-        "current_p_exp_low", "current_p_exp_mid", "current_p_exp_high",
-        "prev_p_exp_low", "prev_p_exp_mid", "prev_p_exp_high",
-        "current_px", "price_pos_prev_band", "price_pos_current_band",
-        "band_mid_change_1q", "price_change_since_prev_period", "follow_gap_1q",
-        "band_mid_slope_8q", "price_to_band_mid_latest", "price_to_band_mid_avg_8q",
-        "alpha_trailing_63d", "m2_band_score", "m2_follow_score", "m2_persistence_score",
-        "m2_alpha_support_score", "m2_quality_support_score", "m2_valuation_support_score",
-        "m2_final", "m2_label", "m2_commentary"
-    ])
 
 
 def upsert_m2_period_comparison(conn, df: pd.DataFrame) -> None:

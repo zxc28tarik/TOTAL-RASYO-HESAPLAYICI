@@ -22,7 +22,7 @@ def scores(**changes):
 
 def test_default_total_rasyo_matches_daily_pipeline_formula_and_decisions():
     result = compute_total_rasyo(scores(M2=0.8, M1=0.7, M3=0.6, Ek4=0.55, Ek1=0.9, Ek9=0.4), good_count_ge8=8)
-    expected = 0.4*0.8 + 0.18*0.7 + 0.12*0.6 + 0.16*0.55 + 0.08*0.9 + 0.06*0.4
+    expected = 0.35*0.8 + 0.30*0.7 + 0.10*0.6 + 0.15*0.55 + 0.0*0.9 + 0.10*0.4
     assert result["base_score"] == pytest.approx(expected)
     assert result["final_score"] == pytest.approx(expected)
     assert result["total_rasyo_100"] == pytest.approx(expected * 100)
@@ -31,18 +31,18 @@ def test_default_total_rasyo_matches_daily_pipeline_formula_and_decisions():
 
 
 def test_veto_contract_matches_existing_60_percent_penalty():
-    no_veto = compute_total_rasyo(scores(M2=1, M1=1, M3=1, Ek4=1, Ek1=1, Ek9=1), good_count_ge8=5)
-    veto = compute_total_rasyo(scores(M2=1, M1=1, M3=1, Ek4=1, Ek1=1, Ek9=1), good_count_ge8=4)
+    no_veto = compute_total_rasyo(scores(M2=1, M1=1, M3=1, Ek4=1, Ek1=1, Ek9=1), good_count_ge8=0)
+    veto = compute_total_rasyo(scores(M2=1, M1=1, M3=1, Ek4=1, Ek1=1, Ek9=1) | {"M1": 0.0}, good_count_ge8=8)
     assert no_veto["final_score"] == pytest.approx(1.0)
     assert no_veto["decision"] == "AL"
-    assert veto["base_score"] == pytest.approx(1.0)
-    assert veto["final_score"] == pytest.approx(0.6)
-    assert veto["decision"] == "IZLE"
+    assert veto["base_score"] == pytest.approx(0.7)
+    assert veto["final_score"] == pytest.approx(0.42)
+    assert veto["decision"] == "UZAK"
 
 
 @pytest.mark.parametrize(
     "value, expected",
-    [(0.70, "AL"), (0.699999, "IZLE"), (0.55, "IZLE"), (0.549999, "UZAK")],
+    [(0.62, "AL"), (0.619999, "IZLE"), (0.52, "IZLE"), (0.519999, "UZAK")],
 )
 def test_decision_boundaries_are_explicit(value, expected):
     assert total_rasyo_decision(value) == expected

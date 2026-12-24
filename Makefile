@@ -3,7 +3,7 @@ MKK_SUITE_CHECKED_AT ?=
 MKK_SUITE_START ?=
 MKK_SUITE_END ?=
 
-.PHONY: audit-change-impact-e2e audit-change-impact audit-total-rasyo test test-all test-bank-v47 self-audit-kap-bank-e2e self-audit-kap-bank-batch self-audit-kap-bank-persistence preview-kap-bank-batch postgres-bank-acceptance core migrate fetch-kap-universe sync-kap-universe check-mkk-kap sync-mkk-kap sync-mkk-kap-resume extract-kap-facts optimize-weights fill-sector-group ingest-universe ingest-historical-universe ingest-prices ingest-index ingest-fin validate-core calc-ratios run-daily backtest fetch-yf-prices fetch-yf-index build-universe map-kap-semantic-facts materialize-bank-facts self-audit-semantic-bank-facts run-kap-bank-batch run-kap-bank-db show-bank-ranking self-audit-kap-bank-db self-audit-mkk-runtime self-audit-mkk-onboarding validate-mkk-contract plan-mkk-backfill validate-mkk-suite-example plan-mkk-suite-example self-audit-mkk-suite self-audit-mkk-suite-sync check-mkk-suite-readiness sync-mkk-suite materialize-company-facts calc-company-ratios self-audit-nonbank-core run-nonfin-batch self-audit-nonfin-valuation ingest-holding-nav run-holding-batch self-audit-holding-valuation ingest-gyo-nav run-gyo-batch self-audit-gyo-valuation ingest-insurance-metrics run-insurance-batch self-audit-insurance-valuation ingest-fi-metrics run-fi-batch self-audit-fi-valuation
+.PHONY: audit-change-impact-e2e audit-change-impact audit-total-rasyo test test-all test-bank-v47 self-audit-kap-bank-e2e self-audit-kap-bank-batch self-audit-kap-bank-persistence preview-kap-bank-batch postgres-bank-acceptance core migrate fetch-kap-universe sync-kap-universe check-mkk-kap sync-mkk-kap sync-mkk-kap-resume extract-kap-facts optimize-weights fill-sector-group ingest-universe ingest-historical-universe ingest-prices ingest-index ingest-fin ingest-cpi validate-core calc-ratios run-daily backtest fetch-yf-prices fetch-yf-index build-universe map-kap-semantic-facts materialize-bank-facts self-audit-semantic-bank-facts run-kap-bank-batch run-kap-bank-db show-bank-ranking self-audit-kap-bank-db self-audit-mkk-runtime self-audit-mkk-onboarding validate-mkk-contract plan-mkk-backfill validate-mkk-suite-example plan-mkk-suite-example self-audit-mkk-suite self-audit-mkk-suite-sync check-mkk-suite-readiness sync-mkk-suite materialize-company-facts calc-company-ratios self-audit-nonbank-core run-nonfin-batch self-audit-nonfin-valuation ingest-holding-nav run-holding-batch self-audit-holding-valuation ingest-gyo-nav run-gyo-batch self-audit-gyo-valuation ingest-insurance-metrics run-insurance-batch self-audit-insurance-valuation ingest-fi-metrics run-fi-batch self-audit-fi-valuation
 
 test:
 	pytest -q
@@ -53,6 +53,7 @@ migrate:
 	psql -f sql/040_historical_universe_membership.sql
 	psql -f sql/041_historical_universe_truncate_guard.sql
 	psql -f sql/042_backtest_schedule_registry.sql
+	psql -f sql/043_cpi_index.sql
 
 fill-sector-group:
 	psql -f sql/004_fill_sector_group.sql
@@ -68,6 +69,9 @@ ingest-prices:
 
 ingest-index:
 	python -m src.app.cli ingest-index --file data/index_prices_daily.csv
+
+ingest-cpi:
+	python -m src.app.cli ingest-cpi --file data/cpi_index.csv
 
 ingest-fin:
 	python -m src.app.cli ingest-fin --file data/financials_quarterly.csv
@@ -192,7 +196,7 @@ self-audit-nonbank-core:
 	python scripts/self_audit_nonbank_core.py
 
 run-nonfin-batch:
-	python -m src.app.cli run-nonfin-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/nonfin_valuation.relative_v1.json --routing-config config/sector_routing.v1.json --no-persist
+	python -m src.app.cli run-nonfin-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/nonfin_valuation.relative_v2.json --routing-config config/sector_routing.v1.json --no-persist
 
 self-audit-nonfin-valuation:
 	python scripts/self_audit_nonfin_valuation.py
@@ -202,7 +206,7 @@ ingest-holding-nav:
 	python -m src.app.cli ingest-holding-nav --file data/holding_nav.example.jsonl --no-persist
 
 run-holding-batch:
-	python -m src.app.cli run-holding-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/holding_valuation.nav_discount_v1.json --routing-config config/sector_routing.v1.json --no-persist
+	python -m src.app.cli run-holding-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/holding_valuation.nav_discount_v2.json --routing-config config/sector_routing.v1.json --no-persist
 
 self-audit-holding-valuation:
 	python scripts/self_audit_holding_valuation.py
@@ -212,7 +216,7 @@ ingest-gyo-nav:
 	python -m src.app.cli ingest-gyo-nav --file data/gyo_nav.example.jsonl --no-persist
 
 run-gyo-batch:
-	python -m src.app.cli run-gyo-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/gyo_valuation.pd_nav_v1.json --routing-config config/sector_routing.v1.json --no-persist
+	python -m src.app.cli run-gyo-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/gyo_valuation.pd_nav_v2.json --routing-config config/sector_routing.v1.json --no-persist
 
 self-audit-gyo-valuation:
 	python scripts/self_audit_gyo_valuation.py
@@ -222,7 +226,7 @@ ingest-insurance-metrics:
 	python -m src.app.cli ingest-insurance-metrics --file data/insurance_metrics.example.jsonl --no-persist
 
 run-insurance-batch:
-	python -m src.app.cli run-insurance-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/insurance_valuation.pb_pe_v1.json --routing-config config/sector_routing.v1.json --no-persist
+	python -m src.app.cli run-insurance-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/insurance_valuation.pb_pe_v2.json --routing-config config/sector_routing.v1.json --no-persist
 
 self-audit-insurance-valuation:
 	python scripts/self_audit_insurance_valuation.py
@@ -231,7 +235,7 @@ ingest-fi-metrics:
 	python -m src.app.cli ingest-fi-metrics --file data/financial_institution_metrics.example.jsonl --no-persist
 
 run-fi-batch:
-	python -m src.app.cli run-fi-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/financial_institution_valuation.pb_pe_v1.json --routing-config config/sector_routing.v1.json --no-persist
+	python -m src.app.cli run-fi-batch --analysis-at 2026-08-05T20:00:00+03:00 --valuation-config config/financial_institution_valuation.pb_pe_v2.json --routing-config config/sector_routing.v1.json --no-persist
 
 self-audit-fi-valuation:
 	python scripts/self_audit_financial_institution_valuation.py

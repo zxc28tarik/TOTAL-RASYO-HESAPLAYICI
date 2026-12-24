@@ -10,7 +10,8 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from src.utils.calendar import get_trading_days, add_trading_days
+from src.analytics.total_rasyo_score import DEFAULT_WEIGHTS
+from src.utils.calendar import get_trading_days, holding_window
 
 MODULES = ["m2", "m1", "m3", "ek4", "ek1", "ek9"]
 MODULE_KEYS = {"m2": "M2", "m1": "M1", "m3": "M3", "ek4": "Ek4", "ek1": "Ek1", "ek9": "Ek9"}
@@ -67,8 +68,9 @@ def _forward_excess_returns(
     bench_index: str = "XU100",
 ) -> Dict[date, pd.Series]:
     """ticker -> forward excess return (stock - benchmark) for each asof date."""
-    hold_end = {d: add_trading_days(d, hold_days, trading) for d in asof_dates}
-    needed = sorted(set(asof_dates) | set(hold_end.values()))
+    # Sinyal kapanista olusur; getiri ertesi islem gunu girisinden olculur.
+    windows = {d: w for d in asof_dates if (w := holding_window(d, hold_days, trading))}
+    needed = sorted({day for w in windows.values() for day in w})
     if not needed:
         return {}
 
@@ -101,17 +103,38 @@ def _forward_excess_returns(
         bmap = dict(zip(bx["trade_date"], pd.to_numeric(bx["px"], errors="coerce")))
 
     out: Dict[date, pd.Series] = {}
-    for d in asof_dates:
-        e = hold_end[d]
-        if d not in piv.index or e not in piv.index:
+    for d, (s, e) in windows.items():
+        if s not in piv.index or e not in piv.index:
             continue
-        p0 = piv.loc[d]
+        p0 = piv.loc[s]
         p1 = piv.loc[e]
         ret = (p1 / p0 - 1.0).replace([np.inf, -np.inf], np.nan)
-        b0, b1 = bmap.get(d), bmap.get(e)
+        b0, b1 = bmap.get(s), bmap.get(e)
         bench_ret = (float(b1) / float(b0) - 1.0) if b0 and b1 and float(b0) > 0 else 0.0
         out[d] = (ret - bench_ret).dropna()
     return out
+
+
+def split_dates(
+    dates: List[date], *, holdout: float, embargo_dates: int,
+) -> Tuple[List[date], List[date]]:
+    """Zaman sirali egitim / sinama ayrimi. Aradaki `embargo_dates` tarih atilir;
+    yoksa egitimin son getirileri sinama donemine tasar."""
+    n_test = int(round(len(dates) * holdout))
+    if n_test == 0:
+        return list(dates), []
+    cut = len(dates) - n_test
+    return list(dates[:max(cut - embargo_dates, 0)]), list(dates[cut:])
+
+
+def _summary(values: np.ndarray, overlap: int) -> dict:
+    """Ortalama ve ortusen pencerelere gore duzeltilmis t degeri."""
+    v = values[np.isfinite(values)]
+    if v.size == 0:
+        return {"mean": None, "t_stat": None, "n_dates": 0}
+    sd = float(np.std(v, ddof=1)) if v.size > 1 else 0.0
+    t = float(v.mean() / sd * np.sqrt(v.size / overlap)) if sd > 0 else None
+    return {"mean": float(v.mean()), "t_stat": t, "n_dates": int(v.size)}
 
 
 def optimize_weights(
@@ -125,6 +148,7 @@ def optimize_weights(
     top_quantile: float = 0.20,
     min_tickers: int = 10,
     out_dir: str = "outputs",
+    holdout: float = 0.30,
 ) -> dict:
     """Grid-search module weights against realised forward excess returns.
 
@@ -134,10 +158,16 @@ def optimize_weights(
       - objective "topq": average forward excess return of the top quantile
         of the composite score.
 
+    Weights are chosen on the first part of the history only. The last `holdout`
+    share is used once, to compare the chosen weights with the current defaults;
+    `accept` is true only if the chosen weights beat them there with t > 2.
+
     Writes a full result CSV plus a weights JSON compatible with --weights.
     Overfitting warning: with few rebalance dates the best combo is noise;
     prefer wide date ranges and read the per-module ICs first.
     """
+    if not 0.0 <= holdout < 1.0:
+        raise ValueError("holdout [0, 1) araliginda olmali")
     start = pd.to_datetime(start_date).date()
     end = pd.to_datetime(end_date).date()
 
@@ -160,15 +190,13 @@ def optimize_weights(
     asof_dates = sorted(ms["asof_date"].unique().tolist())
     fwd = _forward_excess_returns(conn, asof_dates, hold_days, trading)
 
-    W = _weight_grid(step=step, min_m2=min_m2)  # (K, 6) in MODULES order
-    K = W.shape[0]
+    grid = _weight_grid(step=step, min_m2=min_m2)  # (K, 6) in MODULES order
+    default = np.array([[DEFAULT_WEIGHTS[MODULE_KEYS[m]] for m in MODULES]])
+    # Son 1 + 6 kolon: mevcut agirliklar ve tek tek moduller.
+    W = np.vstack([grid, default, np.eye(len(MODULES))])
+    K = grid.shape[0]
 
-    obj_sum = np.zeros(K, dtype=float)
-    obj_cnt = np.zeros(K, dtype=float)
-    module_ic_sum = np.zeros(len(MODULES), dtype=float)
-    module_ic_cnt = 0
-    used_dates = 0
-
+    per_date: Dict[date, np.ndarray] = {}
     for d in asof_dates:
         f = fwd.get(d)
         if f is None or f.empty:
@@ -180,39 +208,54 @@ def optimize_weights(
         M = g[MODULES].to_numpy(dtype=float)          # (N, 6)
         y = f.reindex(g["ticker"]).to_numpy(dtype=float)
         target_rank = pd.Series(y).rank(method="average").to_numpy(dtype=float)
-
-        comp = M @ W.T                                # (N, K)
+        comp = M @ W.T
+        ic = _spearman_vs_target(comp, target_rank)
         if objective == "topq":
-            n = M.shape[0]
-            q = max(int(np.ceil(n * top_quantile)), 1)
+            q = max(int(np.ceil(M.shape[0] * top_quantile)), 1)
             order = np.argsort(-comp, axis=0, kind="stable")[:q, :]
             vals = y[order].mean(axis=0)
+            vals[K + 1:] = ic[K + 1:]                  # modul raporu her zaman IC
         else:
-            vals = _spearman_vs_target(comp, target_rank)
+            vals = ic
+        per_date[d] = vals
 
-        good = np.isfinite(vals)
-        obj_sum[good] += vals[good]
-        obj_cnt[good] += 1.0
+    dates = sorted(per_date)
+    position = {d: i for i, d in enumerate(trading)}
+    gaps = [position[b] - position[a] for a, b in zip(dates, dates[1:])
+            if a in position and b in position]
+    spacing = max(min(gaps, default=1), 1)
+    overlap = max(1, -(-hold_days // spacing))
+    train, test = split_dates(
+        dates, holdout=holdout, embargo_dates=-(-(hold_days + 1) // spacing))
+    if not train:
+        raise ValueError("No usable dates (need module scores + forward prices before the holdout).")
 
-        m_ic = _spearman_vs_target(M, target_rank)
-        if np.all(np.isfinite(m_ic)):
-            module_ic_sum += m_ic
-            module_ic_cnt += 1
-        used_dates += 1
+    train_vals = np.vstack([per_date[d] for d in train])
+    counts = np.isfinite(train_vals).sum(axis=0)
+    obj_mean = np.where(counts > 0, np.nansum(train_vals, axis=0) / np.maximum(counts, 1), np.nan)
+    used_dates = len(train)
 
-    if used_dates == 0:
-        raise ValueError("No usable dates (need module scores + forward prices for at least one date).")
+    res = pd.DataFrame(grid, columns=MODULES)
+    res["objective_mean"] = obj_mean[:K]
+    res["n_dates"] = counts[:K].astype(int)
+    res = res.sort_values("objective_mean", ascending=False)
+    best_column = int(res.index[0])
+    res = res.reset_index(drop=True)
+    module_ic_map = {
+        MODULE_KEYS[m]: (None if not np.isfinite(v) else float(v))
+        for m, v in zip(MODULES, obj_mean[K + 1:])}
 
-    with np.errstate(divide="ignore", invalid="ignore"):
-        obj_mean = np.where(obj_cnt > 0, obj_sum / np.maximum(obj_cnt, 1.0), np.nan)
-
-    res = pd.DataFrame(W, columns=MODULES)
-    res["objective_mean"] = obj_mean
-    res["n_dates"] = obj_cnt.astype(int)
-    res = res.sort_values("objective_mean", ascending=False).reset_index(drop=True)
-
-    module_ics = (module_ic_sum / module_ic_cnt) if module_ic_cnt > 0 else np.full(len(MODULES), np.nan)
-    module_ic_map = {MODULE_KEYS[m]: (None if not np.isfinite(v) else float(v)) for m, v in zip(MODULES, module_ics)}
+    validation = None
+    if test:
+        test_vals = np.vstack([per_date[d] for d in test])
+        chosen, current = test_vals[:, best_column], test_vals[:, K]
+        gain = _summary(chosen - current, overlap)
+        validation = {
+            "start": str(test[0]), "end": str(test[-1]),
+            "chosen": _summary(chosen, overlap), "current_default": _summary(current, overlap),
+            "gain": gain,
+            "accept": bool(gain["t_stat"] is not None and gain["t_stat"] > 2.0),
+        }
 
     run_id = str(uuid.uuid4())[:8]
     os.makedirs(out_dir, exist_ok=True)
@@ -232,6 +275,7 @@ def optimize_weights(
                 "objective": objective, "n_dates_used": int(used_dates),
                 "objective_mean_best": None if not np.isfinite(best["objective_mean"]) else float(best["objective_mean"]),
                 "module_ic": module_ic_map,
+                "holdout": validation,
             },
             "base_weights": best_weights,
         }, fjson, ensure_ascii=False, indent=2)
@@ -241,6 +285,7 @@ def optimize_weights(
         "best_weights": best_weights,
         "objective_mean_best": None if not np.isfinite(best["objective_mean"]) else float(best["objective_mean"]),
         "module_ic": module_ic_map,
+        "holdout": validation,
         "n_dates_used": int(used_dates),
         "n_combos": int(K),
         "csv_path": csv_path,

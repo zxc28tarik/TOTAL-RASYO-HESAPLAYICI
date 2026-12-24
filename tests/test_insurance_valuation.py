@@ -235,7 +235,7 @@ def test_config_rejects_invalid_contract(patch):
 
 
 def test_checked_in_config_loads_and_has_canonical_sha():
-    config = InsuranceValuationConfig.from_json_file("config/insurance_valuation.pb_pe_v1.json")
+    config = InsuranceValuationConfig.from_json_file("config/insurance_valuation.pb_pe_v2.json")
     assert config.valuation_profile == "INSURANCE_PB_PE"
     assert config.accounting_profile == "TFRS17_LOCAL_STATUTORY"
     assert len(config.config_sha256) == 64

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -11,6 +11,7 @@ from src.analytics.ratios_calc import (
     compute_ratios_for_ticker,
     load_ratio_specs,
 )
+from src.ingest.cpi import load_cpi_index
 from src.db.bulk_upsert_ratios import upsert_ratios_copy
 
 ISTANBUL_TZ = ZoneInfo("Europe/Istanbul")
@@ -105,6 +106,7 @@ def compute_company_core_ratios_from_frame(
     frame: pd.DataFrame,
     *,
     ratios_json_path: str,
+    cpi: Optional[Mapping[date, float]] = None,
 ) -> pd.DataFrame:
     if frame is None or frame.empty:
         return pd.DataFrame(columns=[
@@ -126,7 +128,7 @@ def compute_company_core_ratios_from_frame(
     parts = []
     for ticker, group in frame.groupby("ticker", sort=True):
         ordered = group.sort_values(["period_end", "version_tag"]).reset_index(drop=True)
-        parts.append(compute_ratios_for_ticker(str(ticker), ordered, specs, {}))
+        parts.append(compute_ratios_for_ticker(str(ticker), ordered, specs, {}, cpi))
     if not parts:
         return pd.DataFrame()
     result = pd.concat(parts, ignore_index=True)
@@ -154,7 +156,8 @@ def compute_company_core_ratios_asof(
         tickers=tickers,
         since_period_end=since_period_end,
     )
-    return compute_company_core_ratios_from_frame(frame, ratios_json_path=ratios_json_path)
+    return compute_company_core_ratios_from_frame(
+        frame, ratios_json_path=ratios_json_path, cpi=load_cpi_index(conn))
 
 
 def run_company_core_ratios_asof(

@@ -1,5 +1,7 @@
 # Yeni M1/M2 Mantığı — 8 Dönem ve Dönemsel Band Karşılaştırması
 
+> **V2 notu:** Ağırlık, eşik, veto ve M2 bileşimi değişti; geçerli tanım [docs/MODEL_V2.md](docs/MODEL_V2.md).
+
 Bu sürümde proje tek günlük M2 mantığından çıkarıldı. Ana karar motoru artık dönemsel çalışır.
 
 ## Ana fikir

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from psycopg2.extras import execute_values
 
-from src.utils.calendar import get_trading_days, add_trading_days
+from src.utils.calendar import get_trading_days, holding_window
 from src.analytics.run_daily_pipeline import run_daily_pipeline
 
 
@@ -107,70 +107,80 @@ EMPTY_KEYS = {
 MIN_OBS_FOR_RISK = 20  # below this, Sharpe/IR are noise and are reported as None
 
 
-def _metrics(ts: pd.DataFrame, step_trading_days: int = 1, span_years: Optional[float] = None) -> dict:
+def _n_tranches(step_trading_days: int, hold_days: int) -> int:
+    """Ortusen pencerelerde sermaye bu kadar esit kola bolunur."""
+    return max(1, -(-int(hold_days) // int(step_trading_days)))
+
+
+def _tranche_curve(returns: np.ndarray, n_tranches: int) -> np.ndarray:
+    """Toplam sermaye egrisi. i. rebalance yalniz (i mod n) kolunun parasini
+    kullanir; ayni para ayni anda birden cok pencerede bilesiklenmez."""
+    value = np.ones(n_tranches)
+    curve = np.empty(len(returns))
+    for i, r in enumerate(returns):
+        value[i % n_tranches] *= 1.0 + r
+        curve[i] = value.mean()
+    return curve
+
+
+def _turnover(previous: List[str], current: List[str]) -> float:
+    """Esit agirlikli portfoyde alinan + satilan tutar / sermaye."""
+    w0 = {t: 1.0 / len(previous) for t in previous}
+    w1 = {t: 1.0 / len(current) for t in current}
+    return float(sum(abs(w1.get(t, 0.0) - w0.get(t, 0.0)) for t in {*w0, *w1}))
+
+
+def _metrics(
+    ts: pd.DataFrame,
+    step_trading_days: int = 1,
+    span_years: Optional[float] = None,
+    hold_days: Optional[int] = None,
+    risk_free_annual: float = 0.0,
+) -> dict:
     """Performance metrics for the rebalance series.
 
-    Important conventions:
-    - Periods with no AL ticker (n_al == 0) are EXCLUDED from risk metrics and
-      compounding. Treating an empty portfolio as a flat 0% period made the
-      equity curve monotonic, drawdown zero and Sharpe meaningless.
-      `coverage` reports the share of periods that were actually invested.
-    - Annualisation uses the CALENDAR span of the run (span_years), because idle
-      periods are real time in which nothing was earned. Volatility is scaled by
-      the real rebalance spacing (step_trading_days), not the row count.
-    - Sharpe and the information ratio are suppressed below MIN_OBS_FOR_RISK
-      invested periods; with a handful of observations they are noise.
-    - If hold_days > step_trading_days the holding windows overlap, so the
-      compounded curve is optimistic; read it comparatively, not as a live P&L.
+    - Equity compounds per capital tranche (see _tranche_curve), so overlapping
+      holding windows no longer multiply the same capital.
+    - Idle periods (n_al == 0) stay in cash inside their tranche; they are
+      excluded from volatility. `coverage` reports the invested share.
+    - Returns span one full tranche cycle, so volatility and the information
+      ratio are annualised with 252 / cycle, not 252 / step.
+    - Sharpe is measured over `risk_free_annual` and, like the information
+      ratio, suppressed below MIN_OBS_FOR_RISK invested periods.
     """
-    df = ts.copy()
-    df = df.dropna(subset=["port_ret"])
+    df = ts.dropna(subset=["port_ret"])
     if df.empty:
         return dict(EMPTY_KEYS)
+    step = max(int(step_trading_days), 1)
+    n_tranches = _n_tranches(step, hold_days or step)
+    periods_per_year = 252.0 / (step * n_tranches)
 
-    n_all = df.shape[0]
-    if "n_al" in df.columns:
-        inv = df[df["n_al"].fillna(0).astype(int) > 0].copy()
-    else:
-        inv = df.copy()
-    n_invested = int(inv.shape[0])
-    coverage = float(n_invested / n_all) if n_all else None
-
-    # Benchmark curve uses all periods (it is always invested).
-    bench_cum = float((1.0 + df["bench_ret"].fillna(0.0)).cumprod().iloc[-1] - 1.0)
-
+    invested = df["n_al"].fillna(0).astype(int) > 0 if "n_al" in df.columns else pd.Series(True, index=df.index)
+    n_invested = int(invested.sum())
+    coverage = float(n_invested / len(df))
+    bench = df["bench_ret"].fillna(0.0).to_numpy(dtype=float)
+    bench_cum = float(_tranche_curve(bench, n_tranches)[-1] - 1.0)
     if n_invested == 0:
-        out = dict(EMPTY_KEYS)
-        out["bench_cum_return"] = bench_cum
-        out["coverage"] = coverage
-        return out
+        return {**EMPTY_KEYS, "bench_cum_return": bench_cum, "coverage": coverage}
 
-    inv["port_cum"] = (1.0 + inv["port_ret"]).cumprod()
-    cum_return = float(inv["port_cum"].iloc[-1] - 1.0)
+    port = df["port_ret"].to_numpy(dtype=float)
+    curve = _tranche_curve(port, n_tranches)
+    cum_return = float(curve[-1] - 1.0)
+    years = float(span_years) if span_years and span_years > 0 else len(df) * step / 252.0
+    ann_return = float(curve[-1] ** (1.0 / years) - 1.0)
 
-    periods_per_year = 252.0 / max(float(step_trading_days), 1.0)
-    years = float(span_years) if span_years and span_years > 0 else (n_invested / periods_per_year)
-    ann_return = float(inv["port_cum"].iloc[-1] ** (1.0 / years) - 1.0) if years > 0 else None
-
-    vol = float(np.std(inv["port_ret"].to_numpy(dtype=float), ddof=1)) if n_invested > 1 else 0.0
+    mask = invested.to_numpy()
+    vol = float(np.std(port[mask], ddof=1)) if n_invested > 1 else 0.0
     ann_vol = float(vol * np.sqrt(periods_per_year))
-
     enough = n_invested >= MIN_OBS_FOR_RISK
-    sharpe = float(ann_return / ann_vol) if enough and ann_vol > 0 and ann_return is not None else None
+    sharpe = float((ann_return - risk_free_annual) / ann_vol) if enough and ann_vol > 0 else None
 
-    peak = inv["port_cum"].cummax()
-    dd = inv["port_cum"] / peak - 1.0
-    max_dd = float(dd.min())
-    df = inv
-    n = n_invested
+    peak = np.maximum.accumulate(np.concatenate([[1.0], curve]))[1:]
+    max_dd = float((curve / peak - 1.0).min())
 
-    # Information ratio: per-rebalance excess return vs benchmark, annualised by
-    # the same convention as the other metrics. Overlapping holds (step < hold)
-    # make this an approximation; treat it as comparative, not absolute.
-    excess = (df["port_ret"] - df["bench_ret"].fillna(0.0)).to_numpy(dtype=float)
-    ex_std = float(np.std(excess, ddof=1)) if excess.shape[0] > 1 else 0.0
+    excess = (port - bench)[mask]
+    ex_std = float(np.std(excess, ddof=1)) if n_invested > 1 else 0.0
     info_ratio = float(np.mean(excess) / ex_std * np.sqrt(periods_per_year)) if enough and ex_std > 0 else None
-
     return {
         "cum_return": cum_return, "ann_return": ann_return, "ann_vol": ann_vol,
         "sharpe": sharpe, "max_drawdown": max_dd, "bench_cum_return": bench_cum,
@@ -179,9 +189,7 @@ def _metrics(ts: pd.DataFrame, step_trading_days: int = 1, span_years: Optional[
     }
 
 
-def _write_db(conn, run_id: str, start: date, end: date, rebalance: str, hold_days: int, ts: pd.DataFrame, turnover_avg: Optional[float] = None, step_trading_days: int = 1) -> None:
-    span_years = max((end - start).days / 365.25, 1e-9)
-    met = _metrics(ts, step_trading_days=step_trading_days, span_years=span_years)
+def _write_db(conn, run_id: str, start: date, end: date, rebalance: str, hold_days: int, ts: pd.DataFrame, met: dict, turnover_avg: Optional[float] = None) -> None:
     avg_n_al = int(ts["n_al"].mean()) if not ts.empty else 0
 
     run_row = (
@@ -237,23 +245,34 @@ def run_backtest(
     ratios_json_path: str = "config/ratios.json",
     sectors_json_path: str = "config/sectors.json",
     weights_json_path: str | None = None,
+    cost_bps: float = 0.0,
+    risk_free_annual: float = 0.0,
 ) -> str:
+    """Sinyal gunu kapanista uretilir, ertesi islem gunu kapanisinda uygulanir.
+
+    cost_bps: alinan ve satilan her tutar uzerinden tek yon maliyet (baz puan).
+    risk_free_annual: Sharpe icin yillik risksiz faiz (0.40 = %40).
+    """
+    if not 0 <= cost_bps < 10_000:
+        raise ValueError("cost_bps 0 ile 10000 arasinda olmali")
     trading = get_trading_days(conn)
     start = pd.to_datetime(start_date).date()
     end = pd.to_datetime(end_date).date()
 
-    rdates = _rebalance_dates(trading, start, end, rebalance)
+    # Elde tutma penceresi eldeki fiyatlarla tamamlanmayan tarihler kullanilmaz.
+    rdates = [d for d in _rebalance_dates(trading, start, end, rebalance)
+              if holding_window(d, hold_days, trading) is not None]
     if not rdates:
-        raise ValueError("No trading dates in range.")
+        raise ValueError("Aralikta tamamlanmis elde tutma penceresi yok.")
 
     run_id = str(uuid.uuid4())[:8]
+    step_td = _step_trading_days(rebalance)
+    n_tranches = _n_tranches(step_td, hold_days)
     rows = []
-    port_cum = 1.0
-    bench_cum = 1.0
-    prev_tickers: List[str] = []
+    previous: List[List[str]] = [[] for _ in range(n_tranches)]  # kol basina
     turnovers: List[float] = []
 
-    for asof in rdates:
+    for i, asof in enumerate(rdates):
         if ensure_scores and (not _module_scores_exist(conn, asof)):
             run_daily_pipeline(
                 conn=conn,
@@ -264,26 +283,21 @@ def run_backtest(
             )
 
         tickers = _get_al_tickers(conn, asof)
-        if prev_tickers or tickers:
-            inter = len(set(prev_tickers) & set(tickers))
-            base = max(len(prev_tickers), len(tickers), 1)
-            if prev_tickers:
-                turnovers.append(1.0 - inter / base)
-        prev_tickers = tickers
-        hold_end = add_trading_days(asof, hold_days, trading)
+        tranche = i % n_tranches
+        traded = _turnover(previous[tranche], tickers)
+        if previous[tranche]:
+            turnovers.append(traded / 2.0)
+        previous[tranche] = tickers
+        entry, hold_end = holding_window(asof, hold_days, trading)
 
-        pret, n_used = _portfolio_return(conn, tickers, asof, hold_end)
-        bret = _bench_return(conn, asof, hold_end)
+        pret, n_used = _portfolio_return(conn, tickers, entry, hold_end)
+        bret = _bench_return(conn, entry, hold_end)
+        pret = (1.0 + (pret or 0.0)) * (1.0 - traded * cost_bps / 10_000.0) - 1.0
+        rows.append((asof, hold_end, n_used, pret, 0.0 if bret is None else float(bret)))
 
-        pret = 0.0 if pret is None else float(pret)
-        bret = 0.0 if bret is None else float(bret)
-
-        port_cum *= (1.0 + pret)
-        bench_cum *= (1.0 + bret)
-
-        rows.append((asof, hold_end, n_used, pret, bret, port_cum, bench_cum))
-
-    ts = pd.DataFrame(rows, columns=["asof_date", "hold_end", "n_al", "port_ret", "bench_ret", "port_cum", "bench_cum"])
+    ts = pd.DataFrame(rows, columns=["asof_date", "hold_end", "n_al", "port_ret", "bench_ret"])
+    ts["port_cum"] = _tranche_curve(ts["port_ret"].to_numpy(dtype=float), n_tranches)
+    ts["bench_cum"] = _tranche_curve(ts["bench_ret"].to_numpy(dtype=float), n_tranches)
 
     # CSV
     import os
@@ -291,17 +305,20 @@ def run_backtest(
     ts.to_csv(f"outputs/backtest_{run_id}.csv", index=False)
 
     turnover_avg = float(np.mean(turnovers)) if turnovers else None
-    step_td = _step_trading_days(rebalance)
-    _write_db(conn, run_id, start, end, rebalance, hold_days, ts, turnover_avg=turnover_avg, step_trading_days=step_td)
+    # Gercekte gecen sure: ilk sinyalden son pozisyonun kapanisina.
+    span_years = max((rows[-1][1] - rows[0][0]).days / 365.25, 1e-9)
+    met = _metrics(ts, step_trading_days=step_td, span_years=span_years,
+                   hold_days=hold_days, risk_free_annual=risk_free_annual)
+    _write_db(conn, run_id, start, end, rebalance, hold_days, ts, met, turnover_avg=turnover_avg)
 
-    met = _metrics(ts, step_trading_days=step_td, span_years=max((end - start).days / 365.25, 1e-9))
     if met["coverage"] is not None and met["coverage"] < 0.99:
         print(f"[uyari] Donemlerin %{(1-met['coverage'])*100:.0f}'inde AL sinyali yok; "
               f"risk metrikleri sadece yatirim yapilan {met['n_invested']} donem uzerinden hesaplandi.")
     if met["n_invested"] and met["n_invested"] < MIN_OBS_FOR_RISK:
         print(f"[uyari] Sadece {met['n_invested']} yatirimli donem var (<{MIN_OBS_FOR_RISK}); "
               f"Sharpe ve bilgi orani guvenilir olmadigi icin bos birakildi.")
-    if hold_days > step_td:
-        print(f"[uyari] hold ({hold_days}) > rebalance adimi ({step_td}) -> pencereler ortusuyor; "
-              f"bilesik egri iyimser okunur, metrikleri karsilastirmali kullanin.")
+    if cost_bps == 0:
+        print("[uyari] Islem maliyeti sifir alindi; gercekci okuma icin --cost-bps verin.")
+    if risk_free_annual == 0:
+        print("[uyari] Risksiz faiz sifir alindi; Sharpe TL faizini icermez (--risk-free).")
     return run_id

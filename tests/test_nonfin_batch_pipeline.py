@@ -161,6 +161,7 @@ def test_run_batch_filters_exact_derivation_profile(monkeypatch):
     monkeypatch.setattr("src.analytics.nonfin_batch_pipeline.fetch_company_financials_asof", lambda *a, **k: combined)
     monkeypatch.setattr("src.analytics.nonfin_batch_pipeline.fetch_nonfin_prices", lambda *a, **k: prices.iloc[:1])
     monkeypatch.setattr("src.analytics.nonfin_batch_pipeline.fetch_nonfin_follow_contexts", lambda *a, **k: follow)
+    monkeypatch.setattr("src.analytics.nonfin_batch_pipeline.load_cpi_index", lambda conn: {})
     report = run_nonfin_batch(
         object(), analysis_at=ANALYSIS, config=cfg(),
         anchor_period_end=PERIODS[-1], persist=False,
@@ -184,3 +185,18 @@ def test_default_batch_uses_per_ticker_latest_anchor_instead_of_global_max():
     anchors = {item.ticker: item.anchor_period_end for item in snapshots}
     assert anchors == {"AAA": PERIODS[-1], "BBB": PERIODS[-2], "CCC": PERIODS[-1]}
     assert rejections == []
+
+
+def test_ttm_akislari_son_ceyregin_satin_alma_gucunde_toplanir():
+    universe, financials, prices = frames()
+    only = financials["ticker"] == "AAA"
+    cpi = {pe: 100.0 * 1.1 ** i for i, pe in enumerate(sorted(PERIODS))}
+    kw = dict(universe=universe.iloc[:1], financials=financials[only], prices=prices,
+              analysis_at=ANALYSIS, anchor_period_end=PERIODS[-1])
+    (nominal,), _ = build_nonfin_snapshots_from_frames(**kw)
+    (reel,), _ = build_nonfin_snapshots_from_frames(**kw, cpi=cpi)
+    q = financials[only].set_index("period_end")["revenue"]
+    assert reel.revenue_ttm == pytest.approx(sum(q[pe] * cpi[max(cpi)] / cpi[pe] for pe in PERIODS))
+    assert reel.revenue_ttm > nominal.revenue_ttm
+    _, red = build_nonfin_snapshots_from_frames(**kw, cpi={max(cpi): 100.0})
+    assert red[0]["reason"].startswith("TUFE_EKSIK")

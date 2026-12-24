@@ -5,9 +5,9 @@ FORMUL BURADA DEGILDIR. Tek ve kanitlanmis kaynak:
 
     src/analytics/total_rasyo_score.py
         MODULE_KEYS    = (M2, M1, M3, Ek4, Ek1, Ek9)
-        DEFAULT_WEIGHTS= M2 .40 | M1 .18 | M3 .12 | Ek4 .16 | Ek1 .08 | Ek9 .06
-        + good_count_ge8 vetosu (esik 5, carpan 0.60)
-        + karar bantlari: >=0.70 AL, >=0.55 IZLE, altisi UZAK
+        DEFAULT_WEIGHTS= M2 .35 | M1 .30 | M3 .10 | Ek4 .15 | Ek1 .00 | Ek9 .10
+        + kalite vetosu (M1 < 0.25, carpan 0.60)
+        + karar bantlari: >=0.62 AL, >=0.52 IZLE, altisi UZAK
 
 Bu modul veto, agirlik ve karar mantigini YENIDEN YAZMAZ; `compute_total_rasyo()`
 fonksiyonunu CAGIRIR. Ikinci bir formul, zamanla ilkinden sapan ve hangisinin
@@ -88,7 +88,7 @@ INSUFF_UNUSABLE = "DEGERLEME_KULLANILAMAZ"
 INSUFF_COMPUTE_ERROR = "HESAP_HATASI"
 
 M2_SOURCE_TYPE = "SECTOR_ENGINE"
-WEIGHTS_PROFILE = "TOTAL_RASYO_SCORE_V1"
+WEIGHTS_PROFILE = "TOTAL_RASYO_SCORE_V2"
 
 # Kesin olarak YASAK agirlik kumesi. Kayip taslakta kullaniliyordu; yanlislikla
 # geri gelirse test bunu yakalar.
@@ -411,7 +411,7 @@ def combine_company_result(
         diagnostics={
             "contributions": hesap["contributions"],
             "weights": hesap["weights"],
-            "veto_threshold": hesap["veto_threshold"],
+            "quality_floor": hesap["quality_floor"],
             "veto_factor": hesap["veto_factor"],
         },
     )

@@ -178,8 +178,8 @@ class InsuranceValuationConfig:
     minimum_source_confidence: float = 0.40
     max_halfwidth: float = 1.25
     band_width_shadow_mode: bool = True
-    valuation_axis_weight: float = 0.65
-    follow_axis_weight: float = 0.35
+    valuation_axis_weight: float = 1.0
+    follow_axis_weight: float = 0.0
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "InsuranceValuationConfig":
@@ -241,10 +241,10 @@ class InsuranceValuationConfig:
         if type(shadow) is not bool:
             raise InsuranceValuationError("band_width_shadow_mode Python bool olmali")
         valuation_weight = _finite_number(
-            "valuation_axis_weight", data.get("valuation_axis_weight", 0.65), minimum=0.0, maximum=1.0
+            "valuation_axis_weight", data.get("valuation_axis_weight", 1.0), minimum=0.0, maximum=1.0
         )
         follow_weight = _finite_number(
-            "follow_axis_weight", data.get("follow_axis_weight", 0.35), minimum=0.0, maximum=1.0
+            "follow_axis_weight", data.get("follow_axis_weight", 0.0), minimum=0.0, maximum=1.0
         )
         if not math.isclose(valuation_weight + follow_weight, 1.0, abs_tol=1e-12, rel_tol=0.0):
             raise InsuranceValuationError("M2 eksen agirliklari toplami 1 olmali")

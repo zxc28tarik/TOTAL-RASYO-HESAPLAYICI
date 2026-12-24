@@ -4,6 +4,8 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+
+from src.analytics.visible_reports import fetch_visible_reports
 from psycopg2.extras import execute_values
 
 
@@ -40,14 +42,17 @@ def _slope(values: list[float]) -> Optional[float]:
     return float((x * (y - y.mean())).sum() / denom)
 
 
-def _trend_score(latest, avg8, change1q, change4q, slope8) -> float:
-    # All parts are normalized to 0..1; this represents the M1 quality trend score.
-    latest_part = 0.5 if latest is None else float(np.clip((float(latest) - 1.0) / 9.0, 0.0, 1.0))
-    c1 = 0.5 if change1q is None else float(np.clip(0.5 + float(change1q) / 2.0, 0.0, 1.0))
+def _trend_score(latest, avg8, change1q, change4q, slope8) -> Optional[float]:
+    """M1: kalite seviyesi (0..1 sektor yuzdeligi) + yillik iyilesme.
+
+    `change1q` bilerek kullanilmaz: tek ceyreklik sira degisimi mevsim ve
+    gurultudur. Not yoksa notr deger uydurulmaz, None doner.
+    """
+    if latest is None or avg8 is None:
+        return None
     c4 = 0.5 if change4q is None else float(np.clip(0.5 + float(change4q) / 3.0, 0.0, 1.0))
     sl = 0.5 if slope8 is None else float(np.clip(0.5 + float(slope8) / 0.8, 0.0, 1.0))
-    avg_part = 0.5 if avg8 is None else float(np.clip((float(avg8) - 1.0) / 9.0, 0.0, 1.0))
-    return float(np.clip(0.35 * latest_part + 0.15 * avg_part + 0.20 * c1 + 0.15 * c4 + 0.15 * sl, 0.0, 1.0))
+    return float(np.clip(0.60 * float(latest) + 0.15 * float(avg8) + 0.15 * c4 + 0.10 * sl, 0.0, 1.0))
 
 
 def _trend_label(score, slope8, change1q) -> str:
@@ -67,20 +72,20 @@ def _trend_label(score, slope8, change1q) -> str:
 
 def build_period_8q_comparison(conn, asof_date: str) -> pd.DataFrame:
     asof = pd.to_datetime(asof_date).date()
-    df = pd.read_sql(
+    summary = pd.read_sql(
         """
-        SELECT s.ticker, s.period_end, s.version_tag,
-               s.rsc_core_norm, s.good_count_ge8, s.score_mean, s.score_std
-        FROM analytics.rsc_summary_quarterly s
-        JOIN core.financials_quarterly f
-          ON f.ticker=s.ticker AND f.period_end=s.period_end AND f.version_tag=s.version_tag
-        WHERE f.t0_date IS NOT NULL
-          AND f.t0_date <= %(asof)s
-        ORDER BY s.ticker, s.period_end
+        SELECT ticker, period_end, version_tag, rsc_core_norm, good_count_ge8, score_mean, score_std
+        FROM analytics.rsc_summary_quarterly
         """,
         conn,
-        params={"asof": asof},
     )
+    summary["period_end"] = pd.to_datetime(summary["period_end"]).dt.date
+    for column in ("rsc_core_norm", "score_mean"):
+        summary[column] = pd.to_numeric(summary[column], errors="coerce")
+    # Notu olmayan donem (yetersiz veri / az sirket) atlanir; son NOTLU donem kullanilir.
+    df = fetch_visible_reports(conn, asof).merge(
+        summary.dropna(subset=["rsc_core_norm", "score_mean"]),
+        on=["ticker", "period_end", "version_tag"])
     if df.empty:
         return pd.DataFrame(columns=[
             "ticker", "asof_date", "latest_period_end", "period_count", "score_latest", "score_prev",
@@ -88,9 +93,6 @@ def build_period_8q_comparison(conn, asof_date: str) -> pd.DataFrame:
             "score_slope_8q", "rsc_latest", "rsc_prev", "rsc_change_1q", "good_count_latest",
             "good_count_prev", "good_count_change_1q", "quality_trend_score", "quality_trend_label"
         ])
-    df["period_end"] = pd.to_datetime(df["period_end"]).dt.date
-    df["score_mean"] = pd.to_numeric(df["score_mean"], errors="coerce")
-    df["rsc_core_norm"] = pd.to_numeric(df["rsc_core_norm"], errors="coerce")
     df["good_count_ge8"] = pd.to_numeric(df["good_count_ge8"], errors="coerce").fillna(0).astype(int)
 
     rows = []
@@ -118,7 +120,7 @@ def build_period_8q_comparison(conn, asof_date: str) -> pd.DataFrame:
         good_latest = int(goods[-1]) if period_count >= 1 else None
         good_prev = int(goods[-2]) if period_count >= 2 else None
         good_change1 = (good_latest - good_prev) if good_latest is not None and good_prev is not None else None
-        qscore = _trend_score(latest, avg8, change1, change4, slope8)
+        qscore = _trend_score(rsc_latest, float(np.mean(rscs)), change1, change4, slope8)
         qlabel = _trend_label(qscore, slope8, change1)
 
         rows.append((

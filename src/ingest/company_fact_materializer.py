@@ -10,6 +10,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from src.ingest.api.mkk_kap import KapApiConfigError
 from src.ingest.api.semantic_facts import SemanticFinancialFact
+from src.ingest.cpi import CpiError, InflationPolicy, load_cpi_index
 from src.ingest.sector_routing import SUPPORTED_SECTOR_FAMILIES
 
 MAX_DB_INT = 2_147_483_647
@@ -111,6 +112,8 @@ class CompanyDerivationConfig:
     issued_capital_field: Optional[str] = None
     share_nominal_value: Optional[Decimal] = None
     derive_gross_profit: bool = True
+    # TMS 29 uygulayan aileler; None ise kumulatif farklar nominal alinir.
+    inflation_accounting: Optional[InflationPolicy] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "CompanyDerivationConfig":
@@ -122,6 +125,7 @@ class CompanyDerivationConfig:
             "minimum_present_fields", "minimum_present_count", "target_periods",
             "history_periods", "currency", "shares_out_field",
             "issued_capital_field", "share_nominal_value", "derive_gross_profit",
+            "inflation_accounting",
         }
         unknown = set(data) - allowed
         if unknown:
@@ -237,6 +241,10 @@ class CompanyDerivationConfig:
         currency = data.get("currency", "TRY")
         if currency is not None:
             currency = _strict_text("currency", currency, uppercase=True)
+        try:
+            inflation = InflationPolicy.from_dict(data.get("inflation_accounting"))
+        except CpiError as exc:
+            raise KapApiConfigError(str(exc)) from exc
 
         return cls(
             derivation_profile=profile,
@@ -255,6 +263,7 @@ class CompanyDerivationConfig:
             issued_capital_field=issued_capital_field,
             share_nominal_value=nominal_value,
             derive_gross_profit=derive_gp,
+            inflation_accounting=inflation,
         )
 
     @classmethod
@@ -297,6 +306,12 @@ def _ensure_runtime_config(config: Any) -> CompanyDerivationConfig:
                 else str(config.share_nominal_value)
             ),
             "derive_gross_profit": config.derive_gross_profit,
+            "inflation_accounting": (
+                None if config.inflation_accounting is None else {
+                    "families": list(config.inflation_accounting.families),
+                    "start": config.inflation_accounting.start.isoformat(),
+                }
+            ),
         })
     except (KapApiConfigError, TypeError, ValueError, OverflowError) as exc:
         raise CompanyDerivationError(f"config gecersiz: {exc}") from exc
@@ -391,6 +406,8 @@ def _quarter_flow_value(
     current: SemanticFinancialFact,
     *,
     candidates_by_field_period: Mapping[tuple[str, date], Sequence[SemanticFinancialFact]],
+    cpi: Optional[Mapping[date, float]] = None,
+    policy: Optional[InflationPolicy] = None,
 ) -> tuple[Optional[Decimal], tuple[SemanticFinancialFact, ...], str]:
     if current.nature == "QUARTER":
         return current.value, (current,), "DIRECT_QUARTER"
@@ -413,10 +430,21 @@ def _quarter_flow_value(
         return None, (current,), "YTD_PRIOR_QUARTER_MISSING"
     if prior.period_start != current.period_start:
         return None, (current, prior), "YTD_PERIOD_START_MISMATCH"
-    value = current.value - prior.value
+    prior_value, reason = prior.value, "YTD_DIFFERENCE"
+    if policy is not None and policy.applies(current.sector_family, current.period_end):
+        # Iki kumulatif rakam kendi donem sonu gucundedir; once ayni guce tasinir.
+        if not policy.applies(current.sector_family, prior.period_end):
+            return None, (current, prior), "YTD_BASIS_CHANGE"
+        now = (cpi or {}).get(current.period_end)
+        base = (cpi or {}).get(prior.period_end)
+        if now is None or base is None:
+            return None, (current, prior), "CPI_MISSING"
+        prior_value = prior.value * Decimal(str(now)) / Decimal(str(base))
+        reason = "YTD_DIFFERENCE_CPI"
+    value = current.value - prior_value
     if not value.is_finite() or abs(value) > MAX_ABS_VALUE:
         return None, (current, prior), "YTD_DIFFERENCE_INVALID"
-    return value, (current, prior), "YTD_DIFFERENCE"
+    return value, (current, prior), reason
 
 
 def _as_float(value: Optional[Decimal]) -> Optional[float]:
@@ -435,6 +463,7 @@ def derive_company_quarters(
     ticker: str,
     analysis_at: datetime,
     anchor_period_end: date,
+    cpi: Optional[Mapping[date, float]] = None,
 ) -> tuple[CompanyDerivedQuarter, ...]:
     config = _ensure_runtime_config(config)
     if not isinstance(ticker, str) or not ticker.strip():
@@ -496,7 +525,8 @@ def derive_company_quarters(
                 continue
             if core_field in FLOW_CORE_FIELDS:
                 value, lineage_rows, reason = _quarter_flow_value(
-                    selected, candidates_by_field_period=by_field_period
+                    selected, candidates_by_field_period=by_field_period,
+                    cpi=cpi, policy=config.inflation_accounting,
                 )
                 values[core_field] = value
                 used.extend(lineage_rows)
@@ -807,6 +837,7 @@ def materialize_company_metrics_batch(
         conn, config=config, tickers=normalized, analysis_at=analysis_at,
         anchor_period_end=anchor_period_end,
     )
+    cpi = load_cpi_index(conn) if config.inflation_accounting is not None else None
     materialized = 0
     written = 0
     rejected: dict[str, str] = {}
@@ -814,7 +845,7 @@ def materialize_company_metrics_batch(
         try:
             metrics = derive_company_quarters(
                 facts_by_ticker.get(ticker, ()), config=config, ticker=ticker,
-                analysis_at=analysis_at, anchor_period_end=anchor_period_end,
+                analysis_at=analysis_at, anchor_period_end=anchor_period_end, cpi=cpi,
             )
             if not metrics:
                 raise CompanyDerivationError("NO_DERIVABLE_METRICS")

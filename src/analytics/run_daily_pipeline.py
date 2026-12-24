@@ -18,7 +18,9 @@ from src.analytics.trailing_alpha import compute_trailing_alpha, upsert_trailing
 from src.analytics.period_trend import build_period_8q_comparison, upsert_period_8q_comparison
 from src.analytics.expected_band_periods import build_expected_band_periods, upsert_expected_band_periods
 from src.analytics.m2_period import compute_m2_period_comparison, upsert_m2_period_comparison
-from src.analytics.total_rasyo_score import compute_total_rasyo
+from src.analytics.cross_section import cross_sectional_score
+from src.analytics.total_rasyo_score import DEFAULT_WEIGHTS, MODULE_KEYS, compute_total_rasyo
+from src.analytics.visible_reports import fetch_visible_reports
 
 
 def _sql_value(x):
@@ -56,7 +58,7 @@ def _json_text_or_none(value):
 
 def _load_weights(path: Optional[str]) -> Dict[str, float]:
     if not path:
-        return {"M2": 0.40, "M1": 0.18, "M3": 0.12, "Ek4": 0.16, "Ek1": 0.08, "Ek9": 0.06}
+        return dict(DEFAULT_WEIGHTS)
     cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     return cfg.get("base_weights", {})
 
@@ -94,7 +96,7 @@ def _upsert_rsc(conn, df_scores: pd.DataFrame, df_sum: pd.DataFrame) -> None:
     with conn:
         with conn.cursor() as cur:
             if not df_scores.empty:
-                rows = [tuple(r) for r in df_scores.itertuples(index=False, name=None)]
+                rows = [tuple(_sql_value(v) for v in r) for r in df_scores.itertuples(index=False, name=None)]
                 execute_values(
                     cur,
                     """
@@ -112,7 +114,7 @@ def _upsert_rsc(conn, df_scores: pd.DataFrame, df_sum: pd.DataFrame) -> None:
                     rows, page_size=5000
                 )
             if not df_sum.empty:
-                rows2 = [tuple(r) for r in df_sum.itertuples(index=False, name=None)]
+                rows2 = [tuple(_sql_value(v) for v in r) for r in df_sum.itertuples(index=False, name=None)]
                 execute_values(
                     cur,
                     """
@@ -143,9 +145,20 @@ def _compute_m1_from_period_trend(conn, asof: date) -> pd.DataFrame:
     )
     if df.empty:
         return pd.DataFrame(columns=["ticker", "m1", "period_end", "good_count_ge8"])
-    df["m1"] = pd.to_numeric(df["m1"], errors="coerce").fillna(0.0).clip(0.0, 1.0)
+    df["m1"] = pd.to_numeric(df["m1"], errors="coerce").clip(0.0, 1.0)
     df["good_count_ge8"] = pd.to_numeric(df["good_count_ge8"], errors="coerce").fillna(0).astype(int)
     return df[["ticker", "m1", "period_end", "good_count_ge8"]]
+
+
+# (kesim argumani, tablo, donem sutunu, m2_source ifadesi). Sonraki kaynak oncekini ezer.
+SECTOR_M2_SOURCES = (
+    ("holding", "analytics.holding_m2_scores", "nav_asof_date", "m2_source"),
+    ("gyo", "analytics.gyo_m2_scores", "nav_asof_date", "m2_source"),
+    ("insurance", "analytics.insurance_m2_scores", "period_end", "m2_source"),
+    ("financial_institution", "analytics.financial_institution_m2_scores", "period_end", "m2_source"),
+    ("nonfin", "analytics.nonfin_m2_scores", "anchor_period_end", "m2_source"),
+    ("bank", "analytics.bank_m2_scores", "anchor_period_end", "'BANK_VALUATION_V47'::text"),
+)
 
 
 def _compute_m2_from_period_comparison(
@@ -160,129 +173,58 @@ def _compute_m2_from_period_comparison(
     insurance_analysis_at: Optional[str | datetime] = None,
     financial_institution_analysis_at: Optional[str | datetime] = None,
 ) -> pd.DataFrame:
-    period_cutoff = period_asof or asof
-    period = pd.read_sql(
+    """Sektor motorunun ucuzlugu; motor yoksa emsal carpanlar.
+
+    Kullanilamayan degerleme (valuation_usable=false) notr 0.5 olarak
+    ALINMAZ; kaynak yok sayilir.
+    """
+    columns = ["ticker", "m2", "m2_source", "m2_score_inputs"]
+    frames = [pd.read_sql(
         """
         SELECT ticker, m2_final AS m2,
-               'PERIOD_M2_V3'::text AS m2_source,
+               'PERIOD_VALUATION_V4'::text AS m2_source,
                NULL::jsonb AS m2_score_inputs
         FROM analytics.m2_period_comparison
-        WHERE asof_date=%(asof)s
+        WHERE asof_date=%(asof)s AND m2_final IS NOT NULL
         """,
-        conn, params={"asof": period_cutoff}
-    )
-    bank = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    nonfin = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    holding = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    gyo = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    insurance = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    financial_institution = pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
-    if nonfin_analysis_at is not None:
-        nonfin_cutoff, _ = _resolve_pipeline_clock(asof, nonfin_analysis_at)
-        assert nonfin_cutoff is not None
-        nonfin = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   m2_source, score_inputs AS m2_score_inputs
-            FROM analytics.nonfin_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, anchor_period_end DESC
-            """,
-            conn, params={"asof": asof, "analysis_at": nonfin_cutoff}
-        )
-    if holding_analysis_at is not None:
-        holding_cutoff, _ = _resolve_pipeline_clock(asof, holding_analysis_at)
-        assert holding_cutoff is not None
-        holding = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   m2_source, score_inputs AS m2_score_inputs
-            FROM analytics.holding_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, nav_asof_date DESC
-            """,
-            conn, params={"asof": asof, "analysis_at": holding_cutoff}
-        )
-    if gyo_analysis_at is not None:
-        gyo_cutoff, _ = _resolve_pipeline_clock(asof, gyo_analysis_at)
-        assert gyo_cutoff is not None
-        gyo = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   m2_source, score_inputs AS m2_score_inputs
-            FROM analytics.gyo_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, nav_asof_date DESC
-            """,
-            conn, params={"asof": asof, "analysis_at": gyo_cutoff}
-        )
-    if insurance_analysis_at is not None:
-        insurance_cutoff, _ = _resolve_pipeline_clock(asof, insurance_analysis_at)
-        assert insurance_cutoff is not None
-        insurance = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   m2_source, score_inputs AS m2_score_inputs
-            FROM analytics.insurance_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, period_end DESC
-            """,
-            conn, params={"asof": asof, "analysis_at": insurance_cutoff}
-        )
-    if financial_institution_analysis_at is not None:
-        fi_cutoff, _ = _resolve_pipeline_clock(asof, financial_institution_analysis_at)
-        assert fi_cutoff is not None
-        financial_institution = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   m2_source, score_inputs AS m2_score_inputs
-            FROM analytics.financial_institution_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, period_end DESC
-            """,
-            conn, params={"asof": asof, "analysis_at": fi_cutoff}
-        )
-    if bank_analysis_at is not None:
-        cutoff, _ = _resolve_pipeline_clock(asof, bank_analysis_at)
-        assert cutoff is not None
-        bank = pd.read_sql(
-            """
-            SELECT DISTINCT ON (ticker)
-                   ticker, m2_score AS m2,
-                   'BANK_TWO_AXIS_V47'::text AS m2_source,
-                   score_inputs AS m2_score_inputs
-            FROM analytics.bank_m2_scores
-            WHERE asof_date=%(asof)s
-              AND analysis_at <= %(analysis_at)s
-            ORDER BY ticker, analysis_at DESC, anchor_period_end DESC
+        conn, params={"asof": period_asof or asof}
+    )]
+    cutoffs = {
+        "bank": bank_analysis_at, "nonfin": nonfin_analysis_at, "holding": holding_analysis_at,
+        "gyo": gyo_analysis_at, "insurance": insurance_analysis_at,
+        "financial_institution": financial_institution_analysis_at,
+    }
+    for family, table, period_column, source in SECTOR_M2_SOURCES:
+        if cutoffs[family] is None:
+            continue
+        cutoff, _ = _resolve_pipeline_clock(asof, cutoffs[family])
+        override = pd.read_sql(
+            f"""
+            SELECT ticker, m2, m2_source, m2_score_inputs FROM (
+              SELECT DISTINCT ON (ticker)
+                     ticker, m2_score AS m2, {source} AS m2_source,
+                     score_inputs AS m2_score_inputs, valuation_usable
+              FROM {table}
+              WHERE asof_date=%(asof)s
+                AND analysis_at <= %(analysis_at)s
+              ORDER BY ticker, analysis_at DESC, {period_column} DESC
+            ) latest
+            WHERE valuation_usable
             """,
             conn, params={"asof": asof, "analysis_at": cutoff}
         )
-    frames = []
-    if not period.empty:
-        frames.append(period)
-    for override in (holding, gyo, insurance, financial_institution, nonfin, bank):
         if override.empty:
             continue
-        override_tickers = set(override["ticker"].astype(str))
-        frames = [frame[~frame["ticker"].astype(str).isin(override_tickers)] for frame in frames]
+        replaced = set(override["ticker"].astype(str))
+        frames = [frame[~frame["ticker"].astype(str).isin(replaced)] for frame in frames]
         frames.append(override)
+    frames = [frame for frame in frames if not frame.empty]
     if not frames:
-        return pd.DataFrame(columns=["ticker", "m2", "m2_source", "m2_score_inputs"])
+        return pd.DataFrame(columns=columns)
     df = pd.concat(frames, ignore_index=True)
     df["ticker"] = df["ticker"].astype(str)
-    df["m2"] = pd.to_numeric(df["m2"], errors="coerce").fillna(0.5).clip(0.0, 1.0)
-    return df[["ticker", "m2", "m2_source", "m2_score_inputs"]]
+    df["m2"] = pd.to_numeric(df["m2"], errors="coerce").clip(0.0, 1.0)
+    return df[columns]
 
 
 def _compute_m3_from_trailing_alpha(conn, asof: date, window_days: int = 63) -> pd.DataFrame:
@@ -296,62 +238,46 @@ def _compute_m3_from_trailing_alpha(conn, asof: date, window_days: int = 63) -> 
     )
     if df.empty:
         return pd.DataFrame(columns=["ticker", "m3"])
-    df["m3"] = pd.to_numeric(df["m3"], errors="coerce").fillna(0.5).clip(0.0, 1.0)
+    df["m3"] = pd.to_numeric(df["m3"], errors="coerce").clip(0.0, 1.0)
     return df[["ticker", "m3"]]
 
 
-def _compute_ek4_momentum(conn, asof: date, lookback: int = 20) -> pd.DataFrame:
-    u = pd.read_sql(
-        "SELECT ticker, COALESCE(sector_index_code,'XU100') AS sec FROM core.universe_stocks WHERE is_active=true",
-        conn
-    )
-    if u.empty:
-        return pd.DataFrame(columns=["ticker","ek4"])
+def _price_matrix(conn, asof: date) -> pd.DataFrame:
     p = pd.read_sql(
         """
         SELECT ticker, trade_date, COALESCE(adj_close, close) AS px
         FROM core.prices_daily
-        WHERE ticker = ANY(%(t)s) AND trade_date <= %(asof)s
+        WHERE trade_date <= %(asof)s AND trade_date > %(asof)s::date - 550
         """,
-        conn, params={"t": u["ticker"].astype(str).tolist(), "asof": asof}
+        conn, params={"asof": asof}
     )
     if p.empty:
-        return pd.DataFrame(columns=["ticker","ek4"])
+        return pd.DataFrame()
     p["trade_date"] = pd.to_datetime(p["trade_date"]).dt.date
-    spx = p.pivot_table(index="trade_date", columns="ticker", values="px", aggfunc="last").sort_index()
-    idx = sorted(set(["XU100"] + u["sec"].astype(str).tolist()))
-    ip = pd.read_sql(
-        """
-        SELECT index_code, trade_date, close AS px
-        FROM core.index_prices_daily
-        WHERE index_code = ANY(%(i)s) AND trade_date <= %(asof)s
-        """,
-        conn, params={"i": idx, "asof": asof}
-    )
-    if ip.empty:
-        return pd.DataFrame(columns=["ticker","ek4"])
-    ip["trade_date"] = pd.to_datetime(ip["trade_date"]).dt.date
-    ipx = ip.pivot_table(index="trade_date", columns="index_code", values="px", aggfunc="last").sort_index()
-    dates = spx.index.intersection(ipx.index)
-    if len(dates) < lookback + 2:
-        return pd.DataFrame(columns=["ticker","ek4"])
-    end = dates[-1]
-    start = dates[-(lookback + 1)]
-    rows = []
-    for r in u.itertuples(index=False):
-        t = str(r.ticker); sec = str(r.sec)
-        if t not in spx.columns or sec not in ipx.columns:
-            continue
-        p0 = spx.loc[start, t]; p1 = spx.loc[end, t]
-        s0 = ipx.loc[start, sec]; s1 = ipx.loc[end, sec]
-        if pd.isna(p0) or pd.isna(p1) or pd.isna(s0) or pd.isna(s1) or float(p0) <= 0 or float(s0) <= 0:
-            continue
-        sr = float(p1) / float(p0) - 1.0
-        ir = float(s1) / float(s0) - 1.0
-        diff = sr - ir
-        ek4 = (diff + 0.2) / 0.4
-        rows.append((t, float(np.clip(ek4, 0.0, 1.0))))
-    return pd.DataFrame(rows, columns=["ticker","ek4"])
+    p["px"] = pd.to_numeric(p["px"], errors="coerce")
+    return p.pivot_table(index="trade_date", columns="ticker", values="px", aggfunc="last").sort_index()
+
+
+MOMENTUM_LOOKBACK = 252
+MOMENTUM_SKIP = 21
+MIN_RETURN_OBS = 20
+
+
+def _compute_ek4_momentum(conn, asof: date) -> pd.DataFrame:
+    """12-1 momentum: son 12 ayin, son ay HARIC, oynakliga bolunmus getirisi.
+
+    Son ay disarida birakilir; kisa vadeli tersine donus etkisini tasir ve
+    ayni donemi zaten M3 olcer.
+    """
+    px = _price_matrix(conn, asof)
+    if px.shape[0] < MOMENTUM_LOOKBACK + 1:
+        return pd.DataFrame(columns=["ticker", "ek4"])
+    window = px.iloc[-(MOMENTUM_LOOKBACK + 1):-MOMENTUM_SKIP]
+    total = np.log(window.iloc[-1] / window.iloc[0])
+    vol = window.pct_change(fill_method=None).std(ddof=1)
+    z = (total / (vol.where(vol > 0) * np.sqrt(len(window) - 1))).dropna()
+    score = cross_sectional_score(z, fallback=lambda s: (0.5 + (s - s.median()) / 4.0).clip(0.0, 1.0))
+    return pd.DataFrame({"ticker": score.index.astype(str), "ek4": score.values})
 
 
 def _compute_ek1_goodcount(conn, asof: date) -> pd.DataFrame:
@@ -371,25 +297,26 @@ def _compute_ek1_goodcount(conn, asof: date) -> pd.DataFrame:
 
 
 def _compute_ek9_vol(conn, asof: date, lookback: int = 63) -> pd.DataFrame:
-    p = pd.read_sql(
-        """
-        SELECT ticker, trade_date, COALESCE(adj_close, close) AS px
-        FROM core.prices_daily
-        WHERE trade_date <= %(asof)s
-        """,
-        conn, params={"asof": asof}
-    )
-    if p.empty:
-        return pd.DataFrame(columns=["ticker","ek9"])
-    p["trade_date"] = pd.to_datetime(p["trade_date"]).dt.date
-    spx = p.pivot_table(index="trade_date", columns="ticker", values="px", aggfunc="last").sort_index()
-    ret = spx.pct_change()
-    if ret.shape[0] < lookback + 2:
-        return pd.DataFrame(columns=["ticker","ek9"])
-    window = ret.tail(lookback)
-    vol = window.std(ddof=1).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    ek9 = 1.0 - (vol / 0.06).clip(0.0, 1.0)
-    return pd.DataFrame({"ticker": ek9.index.astype(str), "ek9": ek9.values})
+    px = _price_matrix(conn, asof)
+    if px.shape[0] < lookback + 1:
+        return pd.DataFrame(columns=["ticker", "ek9"])
+    window = px.pct_change(fill_method=None).tail(lookback)
+    vol = window.std(ddof=1)
+    # Fiyati hic oynamayan veya gecmisi kisa hisse "dusuk riskli" degil, olculemez.
+    vol = vol[(window.count() >= MIN_RETURN_OBS) & (vol > 0)]
+    score = cross_sectional_score(-vol, fallback=lambda v: (1.0 + v / 0.06).clip(0.0, 1.0))
+    return pd.DataFrame({"ticker": score.index.astype(str), "ek9": score.values})
+
+
+def score_module_row(row: pd.Series, weights: Dict[str, float]) -> pd.Series:
+    """Alti modulden veya veto girdisinden biri eksikse skor ve karar URETILMEZ."""
+    modules = {key: row[key.lower()] for key in MODULE_KEYS}
+    if any(pd.isna(v) for v in modules.values()) or pd.isna(row["good_count_ge8"]):
+        return pd.Series({"base_score": None, "veto_flag": None, "final_score": None, "decision": None},
+                         dtype=object)
+    result = compute_total_rasyo(modules, good_count_ge8=row["good_count_ge8"], weights=weights)
+    return pd.Series({k: result[k] for k in ("base_score", "veto_flag", "final_score", "decision")},
+                     dtype=object)
 
 
 def _upsert_module_scores(
@@ -407,8 +334,8 @@ def _upsert_module_scores(
             _json_text_or_none(r.m2_score_inputs),
             r.ek1, None, r.ek4, None, r.ek9,
             r.base_score, r.final_score,
-            int(r.good_count_ge8) if r.good_count_ge8 is not None else None,
-            r.decision, bool(r.veto_flag), analysis_at, source_run_key
+            None if pd.isna(r.good_count_ge8) else int(r.good_count_ge8),
+            r.decision, None if pd.isna(r.veto_flag) else bool(r.veto_flag), analysis_at, source_run_key
         )))
     with conn:
         with conn.cursor() as cur:
@@ -477,9 +404,10 @@ def run_daily_pipeline(
     """Run the revised pipeline.
 
     Main project logic:
-    - M1: last 8 financial periods / total ratio score trend.
-    - M2: period-based expected band comparison, not a one-day band check.
-    - M3: trailing 63 trading day alpha versus BIST + sector.
+    - M1: sector-relative quality level (TTM ratios) + yearly improvement.
+    - M2: cheapness only; sector engine if it ran, else current peer multiples.
+    - M3 / Ek4: 63 day alpha and 12-1 momentum. Ek9: low volatility.
+    - A company with a missing module gets no score and no decision.
     """
     asof = pd.to_datetime(asof_date).date()
     analysis_ts, market_asof = _resolve_pipeline_clock(asof, bank_analysis_at)
@@ -498,6 +426,10 @@ def run_daily_pipeline(
         "SELECT ticker, period_end, version_tag, ratio_name, ratio_value, is_na FROM analytics.ratios_quarterly",
         conn
     )
+    ratios["period_end"] = pd.to_datetime(ratios["period_end"]).dt.date
+    ratios = ratios.merge(
+        fetch_visible_reports(conn, asof)[["ticker", "period_end", "version_tag"]],
+        on=["ticker", "period_end", "version_tag"])
     if not ratios.empty:
         df_scores, df_sum = score_quarter(
             ratios,
@@ -532,7 +464,8 @@ def run_daily_pipeline(
     upsert_expected_band_periods(conn, band_periods)
 
     # 7) M2: current band vs previous band + 8-period band/fiyat takip farkı + alpha support.
-    m2_period = compute_m2_period_comparison(conn, asof_date=str(market_asof), horizon_days=horizon_days)
+    m2_period = compute_m2_period_comparison(conn, asof_date=str(market_asof), horizon_days=horizon_days,
+                                             sector_group_map=sector_group_map, trend_asof=asof)
     upsert_m2_period_comparison(conn, m2_period)
 
     # 7.5) Optional BANK v4.7 valuation batch. Exact timestamp is mandatory;
@@ -573,40 +506,19 @@ def run_daily_pipeline(
     df = df.merge(ek1, on="ticker", how="left", suffixes=("", "_ek1"))
     df = df.merge(ek4, on="ticker", how="left")
     df = df.merge(ek9, on="ticker", how="left")
-    df = df.fillna({"m1":0.0, "m2":0.5, "m3":0.5, "ek1":0.0, "ek4":0.5, "ek9":0.5, "good_count_ge8":0})
     if "m2_source" not in df.columns:
-        df["m2_source"] = "NEUTRAL_FALLBACK"
+        df["m2_source"] = "MISSING"
     else:
-        df["m2_source"] = df["m2_source"].fillna("NEUTRAL_FALLBACK")
+        df["m2_source"] = df["m2_source"].fillna("MISSING")
     if "m2_score_inputs" not in df.columns:
         df["m2_score_inputs"] = None
 
     # If period_end is missing from M1, fill from financials.
     if "period_end" not in df.columns or df["period_end"].isna().all():
-        pe = pd.read_sql("SELECT ticker, MAX(period_end) AS period_end FROM core.financials_quarterly GROUP BY ticker", conn)
+        pe = fetch_visible_reports(conn, asof).groupby("ticker", as_index=False)["period_end"].max()
         df = df.drop(columns=[c for c in ["period_end"] if c in df.columns]).merge(pe, on="ticker", how="left")
 
     W = _load_weights(weights_json_path)
-    def total_for_row(row: pd.Series) -> pd.Series:
-        result = compute_total_rasyo(
-            {
-                "M2": row["m2"],
-                "M1": row["m1"],
-                "M3": row["m3"],
-                "Ek4": row["ek4"],
-                "Ek1": row["ek1"],
-                "Ek9": row["ek9"],
-            },
-            good_count_ge8=row["good_count_ge8"],
-            weights=W,
-        )
-        return pd.Series({
-            "base_score": result["base_score"],
-            "veto_flag": result["veto_flag"],
-            "final_score": result["final_score"],
-            "decision": result["decision"],
-        })
-
-    totals = df.apply(total_for_row, axis=1)
+    totals = df.apply(score_module_row, axis=1, weights=W)
     df[["base_score", "veto_flag", "final_score", "decision"]] = totals
     _upsert_module_scores(conn, df, asof, horizon_days, analysis_at=analysis_ts)

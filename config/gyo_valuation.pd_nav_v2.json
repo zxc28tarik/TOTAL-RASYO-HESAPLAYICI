@@ -1,6 +1,6 @@
 {
   "valuation_profile": "GYO_PD_NAV",
-  "valuation_version": 1,
+  "valuation_version": 2,
   "source_nav_profile": "GYO_REPORTED_NAV",
   "source_nav_version": 1,
   "share_basis": "ADJUSTED_PRICE_SERIES_V1",
@@ -18,6 +18,6 @@
   "derived_nav_confidence_factor": 0.85,
   "max_halfwidth": 1.25,
   "band_width_shadow_mode": true,
-  "valuation_axis_weight": 0.65,
-  "follow_axis_weight": 0.35
+  "valuation_axis_weight": 1.0,
+  "follow_axis_weight": 0.0
 }

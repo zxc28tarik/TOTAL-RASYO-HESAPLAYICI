@@ -385,6 +385,9 @@ def compute_bank_m2_score(
         lag_score,
         context.lag_active,
     )
+    # V2: M2 yalniz ucuzluktur. Gecikme ekseni (fiyat dustu mu) momentumun
+    # tersiydi; tani olarak saklanir, skora girmez.
+    m2_score = float(val_axis["s_val_effective"]) if combined["valuation_usable"] else 0.5
     score_inputs = {
         "s_val_effective": float(val_axis["s_val_effective"]),
         "v_status": score_status,
@@ -420,7 +423,7 @@ def compute_bank_m2_score(
         "lag_active": context.lag_active,
         "lag_source": context.lag_source.strip(),
         "valuation_usable": bool(combined["valuation_usable"]),
-        "m2_score": float(combined["m2"]),
+        "m2_score": m2_score,
         "score_inputs": score_inputs,
         "diagnostics": diagnostics,
     }
